@@ -19,12 +19,9 @@ namespace MagicSpatial {
 //                          stereo residuals with the phantom centre peeled out
 //                          WITHOUT removing neighbouring-frequency content.
 //
-//   - steeredSide        : optional. The side signal (L - R) / 2 at the same
-//                          delay, re-weighted in about eighteen bands from
-//                          200 Hz upward so that bands holding ambience
-//                          (decorrelated or antiphase content) are lifted and
-//                          bands holding direct sound (coherent or hard-panned
-//                          content) are lowered. See the steering notes below.
+//   - ambienceL/R        : optional. The ambience of each channel at the same
+//                          delay, with panned direct sound taken out and the
+//                          phantom centre held back. See the notes below.
 //
 // Algorithmic latency: kFftSize samples (= 1024 at 48 kHz -> ~21.3 ms).
 // No lookahead beyond that; fully causal.
@@ -38,41 +35,59 @@ public:
     void Initialize(float sampleRate, uint32_t maxFrameCount);
 
     // Process a block. All output buffers must be at least frameCount samples.
-    // outSteeredSide may be null, in which case the steering is skipped.
+    // outAmbienceL/R may both be null, in which case that work is skipped.
     void Process(const float* inputL, const float* inputR, uint32_t frameCount,
                  float* outDelayedL, float* outDelayedR, float* outCenter,
-                 float* outSteeredSide = nullptr);
+                 float* outAmbienceL = nullptr, float* outAmbienceR = nullptr);
 
-    // --- Per-band steering of the side signal ---
-    // Each band is judged on its own smoothed L/R statistics, and the question
-    // asked is what the band's SIDE signal is made of. A panned source puts
-    // the same waveform in the mid and the side, so the part of the side
-    // signal that follows the mid is direct sound, and what is left over once
-    // that part is taken out is ambience. A single panned source leaves
-    // nothing over, unrelated L and R leave everything, and centred content,
-    // however loud, takes no part, since it is absent from the side signal to
-    // begin with. Coherent content in antiphase counts as ambience as well:
-    // it has no place in the front image.
+    // --- Ambience pair ---
+    // The plain surround feed of a stereo upmix is the side signal, L - R,
+    // sent to the left and its inverse to the right. That keeps the phantom
+    // centre out perfectly, but it cannot tell a reverb tail from a guitar
+    // panned half left, and it makes the two sides one signal.
     //
-    // That share moves the band's gain between kSteerFloor and 1. The gains
-    // are then rescaled so the side energy of each region (the three upper
-    // bands of the MultibandSplitter) is what it was before, so steering
-    // decides which frequencies carry the side signal and never how loud it
-    // is. With every band alike the output is the plain side signal.
-    static constexpr int   kMaxSteerBands  = 24;
-    static constexpr int   kSteerRegions   = 3;
-    static constexpr float kSteerFloor     = 0.5f;    // gain of a wholly direct band
-    static constexpr float kSteerStatsTau  = 0.100f;  // seconds, L/R statistics
-    static constexpr float kSteerGainTau   = 0.050f;  // seconds, applied gain
-
-    int GetSteerBandCount() const { return m_steerBandCount; }
-    // Smoothed gain per steering band, valid after Process(). For inspection.
-    const float* GetSteerGains() const { return m_steerGain; }
-    // Ambient share of each band's side signal, 0..1, before the gain mapping.
-    const float* GetSteerAmbience() const { return m_steerAmbience; }
-    // First and one-past-last FFT bin of a steering band.
-    int GetSteerBandLoBin(int band) const { return m_steerLo[band]; }
-    int GetSteerBandHiBin(int band) const { return m_steerHi[band]; }
+    // From kSteerStartHz upward each FFT bin is instead taken apart into mid
+    // and side, on statistics smoothed over kSteerStatsTau:
+    //
+    //   - A panned source puts the same waveform in the mid and the side, so
+    //     the share of the side's energy that follows the mid is direct
+    //     sound, and the bin's side signal is turned down until only
+    //     kSteerFloor of that part's amplitude is left. A resemblance weaker
+    //     than kSteerSignif is chance and turns nothing down. A source panned
+    //     into antiphase is left alone: it has no place in front. The direct
+    //     part is turned down rather than subtracted because the mid is the
+    //     only reference there is to subtract, and the mid carries the centre
+    //     with it: subtracting would put the voice into the surrounds
+    //     wherever an instrument shares its bin. Turned down, the side signal
+    //     stays what it always was, free of the centre.
+    //   - The mid holds the centre, the panned sources and the half of the
+    //     ambience that L and R happen to share. Nothing can part them, so
+    //     the mid is admitted by a gain: the ambient side energy over the mid
+    //     energy, the two halves of the ambience being equal on average,
+    //     less kSteerMidKnee so that a bin the centre has any real hold on
+    //     admits none. A bin of pure ambience admits everything.
+    //
+    //   ambienceL = admitted mid + kept side
+    //   ambienceR = admitted mid - kept side
+    //
+    // Where the bin is all ambience these are L and R themselves, unrelated
+    // as the recording made them. Where a centred source rules they are the
+    // side signal and its inverse, the plain feed exactly.
+    //
+    // Each bin is then scaled so the pair carries the energy of that bin's
+    // kept side signal, sent to both sides as the plain feed sends it.
+    // Ambience therefore plays at the level the plain feed gave it, whatever
+    // else is sounding, and what the pair loses against the plain feed is
+    // the panned direct sound and nothing more. Every gain depends only on
+    // the bin's own proportions, so a source starting or stopping does not
+    // move the ambience in the bins around it.
+    //
+    // Below kSteerStartHz the outputs are the plain side pair.
+    static constexpr float kSteerStartHz  = 200.0f;
+    static constexpr float kSteerFloor    = 0.25f;   // share of direct side signal kept
+    static constexpr float kSteerSignif   = 0.20f;   // mid/side coherence taken as chance
+    static constexpr float kSteerMidKnee  = 0.25f;   // ambient share of the mid below which none is admitted
+    static constexpr float kSteerStatsTau = 0.100f;  // seconds, L/R statistics
 
     void Reset();
 
@@ -137,28 +152,20 @@ private:
     // Overlap-add accumulator for the centre output (size kFftSize, linear).
     std::vector<float> m_accCenter;
 
-    // --- Per-band steering state ---
-    int   m_steerBandCount = 0;
-    int   m_steerStartBin = 0;                 // bins below this pass at unity
-    int   m_steerLo[kMaxSteerBands] = {};
-    int   m_steerHi[kMaxSteerBands] = {};
-    int   m_steerRegion[kMaxSteerBands] = {};
-    std::vector<float> m_steerLL;              // size kNumBins, smoothed |L|^2
+    // --- Ambience pair state ---
+    bool  m_steerWanted = false;
+    int   m_steerStartBin = 0;                 // bins below this are the plain side pair
+    float m_steerStatsAlpha = 0.0f;
+    std::vector<float> m_steerLL;              // smoothed |L|^2 per bin
     std::vector<float> m_steerRR;              // smoothed |R|^2
     std::vector<float> m_steerLR;              // smoothed Re{L conj(R)}
-    float m_steerGain[kMaxSteerBands] = {};
-    float m_steerAmbience[kMaxSteerBands] = {};
-    float m_steerStatsAlpha = 0.0f;
-    float m_steerGainAlpha = 0.0f;
-    bool  m_steerWanted = false;
-    // The band gains are joined by straight lines between band centres, so
-    // the gain never steps from one bin to the next. Node 0 is unity at the
-    // bin below the first band; node b + 1 is band b at its centre.
-    std::vector<int>   m_steerBinNode;         // size kNumBins, lower node
-    std::vector<float> m_steerBinFrac;         // size kNumBins, weight of the next node
-    std::vector<std::complex<float>> m_fftBufS; // steered side bins before IFFT
-    std::vector<float> m_accSide;              // overlap-add accumulator
-    std::vector<float> m_readySide;            // shares the centre FIFO's indices
+    std::vector<float> m_steerSideGain;        // gain on the side signal per bin
+    std::vector<float> m_steerMidGain;         // gain on the mid signal per bin
+    // Both outputs ride one inverse transform: left in the real part, right
+    // in the imaginary.
+    std::vector<std::complex<float>> m_fftBufA;
+    std::vector<float> m_accAmbL, m_accAmbR;   // overlap-add accumulators
+    std::vector<float> m_readyAmbL, m_readyAmbR; // share the centre FIFO's indices
 
     // FIFO of finalized centre samples ready to be handed to the caller.
     // Size is kHopSize * 2 so that a full hop can be pushed even if the caller
@@ -178,9 +185,9 @@ private:
     // into m_readyCenter.
     void ProcessFrame();
 
-    // Update the band statistics from the current FFT buffers and build the
-    // steered side spectrum in m_fftBufS.
-    void SteerSide();
+    // Update the statistics from the current FFT buffers and build the
+    // ambience pair's spectrum in m_fftBufA.
+    void BuildAmbience();
 };
 
 } // namespace MagicSpatial

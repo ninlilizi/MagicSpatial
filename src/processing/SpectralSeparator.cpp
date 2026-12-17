@@ -20,18 +20,19 @@ namespace {
     // music, while vocal onsets still respond in well under ¼ second.
     constexpr float kMaskTauSeconds = 0.200f; // 200 ms (was 100, was 30)
 
-    // Lower edges of the steering bands; the last band runs to Nyquist.
-    // Roughly third-octave, opened out at the bottom so every band holds
-    // several bins, and placed so that 200 Hz, 2 kHz and 8 kHz, the
-    // MultibandSplitter's crossovers, are all edges.
-    constexpr float kSteerEdgesHz[] = {
-        200.0f, 340.0f, 480.0f, 630.0f, 800.0f, 1000.0f, 1260.0f, 1590.0f,
-        2000.0f, 2520.0f, 3170.0f, 4000.0f, 5040.0f, 6350.0f,
-        8000.0f, 10080.0f, 12700.0f, 16000.0f
-    };
-    constexpr int kSteerEdgeCount = sizeof(kSteerEdgesHz) / sizeof(kSteerEdgesHz[0]);
-    constexpr int kSteerMinBins = 2;
-    constexpr float kSteerRegionHz[] = {2000.0f, 8000.0f};
+    // Bins over which the ambience pair takes over from the plain side pair
+    // above kSteerStartHz.
+    constexpr int kSteerRampBins = 4;
+    // Half-width, in bins, of the triangle over which each bin's statistics
+    // are pooled with its neighbours'. A steady tone's energy lies in the
+    // window's main lobe but its skirts run on for many bins, and skirts
+    // judged on their own get a different verdict from the lobe they belong
+    // to; the tone then no longer cancels between frames and leaves a buzz at
+    // the hop rate. Pooled, the lobe's energy carries its verdict out over
+    // its nearest skirts. Wider pooling quiets the buzz further but lets a
+    // voice and an instrument a few bins apart pass for ambience between
+    // them, and one bin either side is where the two meet.
+    constexpr int kSteerSpread = 1;
 }
 
 void SpectralSeparator::Initialize(float sampleRate, uint32_t /*maxFrameCount*/) {
@@ -102,67 +103,19 @@ void SpectralSeparator::Initialize(float sampleRate, uint32_t /*maxFrameCount*/)
     m_bassMaskCutoffBin = static_cast<int>(std::ceil(kBassCutoffHz / binSpacingHz));
     if (m_bassMaskCutoffBin > kNumBins) m_bassMaskCutoffBin = kNumBins;
 
-    // --- Steering bands ---
-    // An edge that would leave the band before it narrower than
-    // kSteerMinBins is dropped, which at high sample rates merges the lowest
-    // bands rather than leaving one to be judged on a single bin.
-    m_fftBufS.assign(kFftSize, std::complex<float>(0.0f, 0.0f));
-    m_accSide.assign(kFftSize, 0.0f);
-    m_readySide.assign(kHopSize * 2, 0.0f);
+    // --- Ambience pair ---
+    m_fftBufA.assign(kFftSize, std::complex<float>(0.0f, 0.0f));
+    m_accAmbL.assign(kFftSize, 0.0f);
+    m_accAmbR.assign(kFftSize, 0.0f);
+    m_readyAmbL.assign(kHopSize * 2, 0.0f);
+    m_readyAmbR.assign(kHopSize * 2, 0.0f);
     m_steerLL.assign(kNumBins, 0.0f);
     m_steerRR.assign(kNumBins, 0.0f);
     m_steerLR.assign(kNumBins, 0.0f);
-    m_steerBandCount = 0;
-    m_steerStartBin = kNumBins;
-    {
-        int lo = -1;
-        for (int e = 0; e < kSteerEdgeCount && m_steerBandCount < kMaxSteerBands; ++e) {
-            int bin = static_cast<int>(std::ceil(kSteerEdgesHz[e] / binSpacingHz));
-            if (bin > kNumBins - kSteerMinBins) break;
-            if (lo < 0) { lo = bin; continue; }
-            if (bin - lo < kSteerMinBins) continue;
-            m_steerLo[m_steerBandCount] = lo;
-            m_steerHi[m_steerBandCount] = bin;
-            ++m_steerBandCount;
-            lo = bin;
-        }
-        if (lo >= 0 && m_steerBandCount < kMaxSteerBands) {
-            m_steerLo[m_steerBandCount] = lo;
-            m_steerHi[m_steerBandCount] = kNumBins;
-            ++m_steerBandCount;
-        }
-        for (int b = 0; b < m_steerBandCount; ++b) {
-            // Edges were rounded up to whole bins, so a band that starts on a
-            // region boundary reads at or just above it.
-            const float loHz = static_cast<float>(m_steerLo[b]) * binSpacingHz;
-            m_steerRegion[b] = (loHz < kSteerRegionHz[0]) ? 0
-                             : (loHz < kSteerRegionHz[1]) ? 1 : 2;
-        }
-        if (m_steerBandCount > 0) m_steerStartBin = m_steerLo[0];
-
-        m_steerBinNode.assign(kNumBins, 0);
-        m_steerBinFrac.assign(kNumBins, 0.0f);
-        int node = 0;
-        for (int k = m_steerStartBin; k < kNumBins; ++k) {
-            auto nodePos = [&](int n) {
-                return (n == 0) ? static_cast<float>(m_steerStartBin - 1)
-                                : 0.5f * static_cast<float>(m_steerLo[n - 1] + m_steerHi[n - 1] - 1);
-            };
-            const float pos = static_cast<float>(k);
-            while (node < m_steerBandCount - 1 && pos >= nodePos(node + 1)) ++node;
-            if (node >= m_steerBandCount || pos >= nodePos(m_steerBandCount)) {
-                m_steerBinNode[k] = m_steerBandCount;   // hold the last band
-                m_steerBinFrac[k] = 0.0f;
-            } else {
-                const float a = nodePos(node), b = nodePos(node + 1);
-                m_steerBinNode[k] = node;
-                m_steerBinFrac[k] = (pos - a) / (b - a);
-            }
-        }
-        m_steerStatsAlpha = std::exp(-hopSeconds / kSteerStatsTau);
-        m_steerGainAlpha  = std::exp(-hopSeconds / kSteerGainTau);
-    }
-
+    m_steerSideGain.assign(kNumBins, 1.0f);
+    m_steerMidGain.assign(kNumBins, 0.0f);
+    m_steerStartBin = std::min(kNumBins, static_cast<int>(std::ceil(kSteerStartHz / binSpacingHz)));
+    m_steerStatsAlpha = std::exp(-hopSeconds / kSteerStatsTau);
     Reset();
 }
 
@@ -178,15 +131,13 @@ void SpectralSeparator::Reset() {
     std::fill(m_binMean.begin(), m_binMean.end(), 0.0f);
     std::fill(m_binMeanSq.begin(), m_binMeanSq.end(), 0.0f);
     std::fill(m_ambienceWeight.begin(), m_ambienceWeight.end(), 0.0f);
-    std::fill(m_accSide.begin(), m_accSide.end(), 0.0f);
-    std::fill(m_readySide.begin(), m_readySide.end(), 0.0f);
+    std::fill(m_accAmbL.begin(), m_accAmbL.end(), 0.0f);
+    std::fill(m_accAmbR.begin(), m_accAmbR.end(), 0.0f);
+    std::fill(m_readyAmbL.begin(), m_readyAmbL.end(), 0.0f);
+    std::fill(m_readyAmbR.begin(), m_readyAmbR.end(), 0.0f);
     std::fill(m_steerLL.begin(), m_steerLL.end(), 0.0f);
     std::fill(m_steerRR.begin(), m_steerRR.end(), 0.0f);
     std::fill(m_steerLR.begin(), m_steerLR.end(), 0.0f);
-    for (int b = 0; b < kMaxSteerBands; ++b) {
-        m_steerGain[b] = 1.0f;
-        m_steerAmbience[b] = 0.5f;
-    }
     m_historyPos = 0;
     m_hopCounter = 0;
     m_readyRead = 0;
@@ -197,9 +148,10 @@ void SpectralSeparator::Reset() {
 
 void SpectralSeparator::Process(const float* inputL, const float* inputR, uint32_t frameCount,
                                  float* outDelayedL, float* outDelayedR, float* outCenter,
-                                 float* outSteeredSide) {
+                                 float* outAmbienceL, float* outAmbienceR) {
     const int readySize = static_cast<int>(m_readyCenter.size());
-    m_steerWanted = (outSteeredSide != nullptr);
+    const bool wantAmb = (outAmbienceL != nullptr && outAmbienceR != nullptr);
+    m_steerWanted = wantAmb;
 
     for (uint32_t i = 0; i < frameCount; ++i) {
         // --- Delay line: fetch-then-store yields exactly kFftSize-sample delay ---
@@ -212,12 +164,18 @@ void SpectralSeparator::Process(const float* inputL, const float* inputR, uint32
         // --- Centre from the OLA queue (silence during initial kFftSize warmup) ---
         if (m_readyCount > 0) {
             outCenter[i] = m_readyCenter[m_readyRead];
-            if (outSteeredSide) outSteeredSide[i] = m_readySide[m_readyRead];
+            if (wantAmb) {
+                outAmbienceL[i] = m_readyAmbL[m_readyRead];
+                outAmbienceR[i] = m_readyAmbR[m_readyRead];
+            }
             m_readyRead = (m_readyRead + 1) % readySize;
             --m_readyCount;
         } else {
             outCenter[i] = 0.0f;
-            if (outSteeredSide) outSteeredSide[i] = 0.0f;
+            if (wantAmb) {
+                outAmbienceL[i] = 0.0f;
+                outAmbienceR[i] = 0.0f;
+            }
         }
 
         // --- Push input into circular history ---
@@ -248,16 +206,14 @@ void SpectralSeparator::ProcessFrame() {
     FFTForward(m_fftBufL.data());
     FFTForward(m_fftBufR.data());
 
-    // 2½. Steered side signal. Independent of the centre work below: the two
-    //     share the forward FFT and nothing else.
+    // 2½. Ambience pair. Independent of the centre work below: the two share
+    //     the forward FFT and nothing else.
     if (m_steerWanted) {
-        SteerSide();
-        for (int k = 1; k < kFftSize / 2; ++k) {
-            m_fftBufS[kFftSize - k] = std::conj(m_fftBufS[k]);
-        }
-        FFTInverse(m_fftBufS.data());
+        BuildAmbience();
+        FFTInverse(m_fftBufA.data());
         for (int n = 0; n < kFftSize; ++n) {
-            m_accSide[n] += m_fftBufS[n].real();
+            m_accAmbL[n] += m_fftBufA[n].real();
+            m_accAmbR[n] += m_fftBufA[n].imag();
         }
     }
 
@@ -353,7 +309,8 @@ void SpectralSeparator::ProcessFrame() {
     const int readySize = static_cast<int>(m_readyCenter.size());
     for (int n = 0; n < kHopSize; ++n) {
         m_readyCenter[m_readyWrite] = m_accCenter[n];
-        m_readySide[m_readyWrite]   = m_accSide[n];
+        m_readyAmbL[m_readyWrite]   = m_accAmbL[n];
+        m_readyAmbR[m_readyWrite]   = m_accAmbR[n];
         m_readyWrite = (m_readyWrite + 1) % readySize;
     }
     m_readyCount += kHopSize;
@@ -361,86 +318,100 @@ void SpectralSeparator::ProcessFrame() {
     // 8. Shift the accumulators left by kHopSize and zero the new tails.
     for (int n = 0; n < kFftSize - kHopSize; ++n) {
         m_accCenter[n] = m_accCenter[n + kHopSize];
-        m_accSide[n]   = m_accSide[n + kHopSize];
+        m_accAmbL[n]   = m_accAmbL[n + kHopSize];
+        m_accAmbR[n]   = m_accAmbR[n + kHopSize];
     }
     for (int n = kFftSize - kHopSize; n < kFftSize; ++n) {
         m_accCenter[n] = 0.0f;
-        m_accSide[n]   = 0.0f;
+        m_accAmbL[n]   = 0.0f;
+        m_accAmbR[n]   = 0.0f;
     }
 }
 
-void SpectralSeparator::SteerSide() {
-    // The statistics are kept per bin and only the verdicts are gathered into
-    // bands. Judged a band at a time, a centred voice and a panned instrument
-    // sharing the band are two sources, and two sources leave the covariance
-    // with a second eigenvalue exactly as ambience does; bin by bin their
-    // harmonics seldom coincide, and each bin is close to one source.
+void SpectralSeparator::BuildAmbience() {
+    // Pass 1: statistics, and from them each bin's side gain and mid
+    // admittance. Only the real part of the cross-spectrum is kept,
+    // so a pair in quadrature reads as unrelated, exactly as it would to a
+    // correlation taken on the waveforms.
     //
-    // Only the real part of the cross-spectrum is kept, so a pair in
-    // quadrature reads as unrelated, exactly as it would to a correlation
-    // taken on the waveforms.
-    float want[kMaxSteerBands];
-    float sideE[kMaxSteerBands];
+    // Energies below are in units of four times the mid or side energy.
     const float sa = m_steerStatsAlpha;
-    for (int b = 0; b < m_steerBandCount; ++b) {
-        float bandSide = 0.0f, bandAmb = 0.0f;
-        for (int k = m_steerLo[b]; k < m_steerHi[b]; ++k) {
-            const auto L = m_fftBufL[k];
-            const auto R = m_fftBufR[k];
-            const float LL = m_steerLL[k] = sa * m_steerLL[k]
-                + (1.0f - sa) * (L.real() * L.real() + L.imag() * L.imag());
-            const float RR = m_steerRR[k] = sa * m_steerRR[k]
-                + (1.0f - sa) * (R.real() * R.real() + R.imag() * R.imag());
-            const float LR = m_steerLR[k] = sa * m_steerLR[k]
-                + (1.0f - sa) * (L.real() * R.real() + L.imag() * R.imag());
-
-            // All three in units of four times the side energy.
-            const float total = LL + RR;
-            const float side = std::max(0.0f, total - 2.0f * LR);
-            const float mid = total + 2.0f * LR;
-            // What is left of the side signal once the part that follows the
-            // mid is taken out: det(covariance) / mid energy.
-            float amb = side;
-            if (mid > 1e-6f * total) {
-                amb = std::clamp(4.0f * (LL * RR - LR * LR) / mid, 0.0f, side);
-            }
-            if (LR < 0.0f) {
-                const float anti = std::min(1.0f, -LR / (std::sqrt(LL * RR) + kEps));
-                amb += (side - amb) * anti;
-            }
-            bandSide += side;
-            bandAmb  += amb;
-        }
-        // A band with no side signal has nothing to steer and its gain is of
-        // no account; it is given the middle of the range.
-        const float share = (bandSide > kEps) ? std::min(1.0f, bandAmb / bandSide) : 0.5f;
-        m_steerAmbience[b] = share;
-        want[b] = kSteerFloor + (1.0f - kSteerFloor) * share;
-        sideE[b] = bandSide;
-    }
-
-    // Hold each region's side energy where it was.
-    float plain[kSteerRegions] = {}, shaped[kSteerRegions] = {};
-    for (int b = 0; b < m_steerBandCount; ++b) {
-        plain[m_steerRegion[b]]  += sideE[b];
-        shaped[m_steerRegion[b]] += want[b] * want[b] * sideE[b];
-    }
-    for (int b = 0; b < m_steerBandCount; ++b) {
-        const int r = m_steerRegion[b];
-        const float norm = (shaped[r] > kEps) ? std::sqrt(plain[r] / shaped[r]) : 1.0f;
-        const float target = want[b] * norm;
-        m_steerGain[b] = m_steerGainAlpha * m_steerGain[b] + (1.0f - m_steerGainAlpha) * target;
-    }
-
     for (int k = 0; k < kNumBins; ++k) {
-        float g = 1.0f;
-        if (k >= m_steerStartBin) {
-            const int node = m_steerBinNode[k];
-            const float a = (node == 0) ? 1.0f : m_steerGain[node - 1];
-            const float b = (node >= m_steerBandCount) ? a : m_steerGain[node];
-            g = a + (b - a) * m_steerBinFrac[k];
+        const auto L = m_fftBufL[k];
+        const auto R = m_fftBufR[k];
+        m_steerLL[k] = sa * m_steerLL[k]
+            + (1.0f - sa) * (L.real() * L.real() + L.imag() * L.imag());
+        m_steerRR[k] = sa * m_steerRR[k]
+            + (1.0f - sa) * (R.real() * R.real() + R.imag() * R.imag());
+        m_steerLR[k] = sa * m_steerLR[k]
+            + (1.0f - sa) * (L.real() * R.real() + L.imag() * R.imag());
+    }
+    for (int k = m_steerStartBin; k < kNumBins; ++k) {
+        float LL = 0.0f, RR = 0.0f, LR = 0.0f;
+        for (int d = -kSteerSpread; d <= kSteerSpread; ++d) {
+            const int q = k + d;
+            if (q < 0 || q >= kNumBins) continue;
+            const float w = static_cast<float>(kSteerSpread + 1 - (d < 0 ? -d : d));
+            LL += w * m_steerLL[q];
+            RR += w * m_steerRR[q];
+            LR += w * m_steerLR[q];
         }
-        m_fftBufS[k] = (m_fftBufL[k] - m_fftBufR[k]) * (0.5f * g);
+        const float total = LL + RR;
+        const float mid   = std::max(0.0f, total + 2.0f * LR);
+        const float side  = std::max(0.0f, total - 2.0f * LR);
+        const float cross = LL - RR;              // Re{side conj(mid)}
+
+        // How much of the side follows the mid: its direct share.
+        float direct = 0.0f;
+        if (mid > 1e-6f * total && side > 1e-6f * total) {
+            const float coherence = std::min(1.0f, cross * cross / (mid * side));
+            const float sure = std::clamp((coherence - kSteerSignif) / (1.0f - kSteerSignif),
+                                          0.0f, 1.0f);
+            float anti = 0.0f;
+            if (LR < 0.0f) anti = std::min(1.0f, -LR / (std::sqrt(LL * RR) + kEps));
+            direct = coherence * sure * (1.0f - anti);
+        }
+
+        // Side energy that is ambience, and what the bin keeps of its side:
+        // the ambience whole and kSteerFloor of the direct part's amplitude.
+        const float ambient = side * (1.0f - direct);
+        const float kept = ambient + kSteerFloor * kSteerFloor * (side - ambient);
+        float mask = 0.0f;
+        if (mid > kEps) {
+            mask = std::clamp((ambient / mid - kSteerMidKnee) / (1.0f - kSteerMidKnee),
+                              0.0f, 1.0f);
+        }
+        // The admitted mid adds energy the plain feed never had; scale the
+        // bin back to the energy of its kept side signal alone.
+        const float pair = mask * mask * mid + kept;
+        const float scale = (pair > kEps) ? std::sqrt(kept / pair) : 1.0f;
+        m_steerSideGain[k] = scale * ((side > kEps) ? std::sqrt(kept / side) : 1.0f);
+        m_steerMidGain[k]  = scale * mask;
+    }
+
+    // Pass 2: the pair's spectrum, left in the real part of the inverse
+    // transform and right in the imaginary. For two real signals a and b,
+    // the spectrum of a + jb is A + jB, whose mirror half is
+    // conj(A) + j conj(B).
+    const std::complex<float> j(0.0f, 1.0f);
+    for (int k = 0; k < kNumBins; ++k) {
+        const std::complex<float> M = (m_fftBufL[k] + m_fftBufR[k]) * 0.5f;
+        const std::complex<float> S = (m_fftBufL[k] - m_fftBufR[k]) * 0.5f;
+        std::complex<float> AL = S, AR = -S;
+        if (k >= m_steerStartBin) {
+            const std::complex<float> Sa = S * m_steerSideGain[k];
+            const std::complex<float> Ma = M * m_steerMidGain[k];
+            // Fade in from the plain pair over the first few bins.
+            const int into = k - m_steerStartBin + 1;
+            const float w = (into > kSteerRampBins) ? 1.0f
+                          : static_cast<float>(into) / static_cast<float>(kSteerRampBins + 1);
+            AL = S + ((Ma + Sa) - S) * w;
+            AR = -S + ((Ma - Sa) + S) * w;
+        }
+        m_fftBufA[k] = AL + j * AR;
+        if (k > 0 && k < kFftSize / 2) {
+            m_fftBufA[kFftSize - k] = std::conj(AL) + j * std::conj(AR);
+        }
     }
 }
 

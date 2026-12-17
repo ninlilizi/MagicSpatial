@@ -23,11 +23,6 @@ public:
     void Process(const float* inputL, const float* inputR, uint32_t frameCount,
                  float* bandL[kNumBands], float* bandR[kNumBands]);
 
-    // Split a single channel through the same crossovers. Uses the left
-    // channel's filter state, so an instance serves either this or Process(),
-    // not both.
-    void ProcessMono(const float* input, uint32_t frameCount, float* band[kNumBands]);
-
     void Reset();
 
 private:
@@ -64,9 +59,6 @@ private:
 
     ChannelCrossover m_left;
     ChannelCrossover m_right;
-
-    void SplitChannel(ChannelCrossover& x, const float* input, uint32_t frameCount,
-                      float* band[kNumBands]);
 
     // Scratch buffers for intermediate cascaded splitting
     std::vector<float> m_scratch1;

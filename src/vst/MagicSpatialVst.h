@@ -186,15 +186,17 @@ private:
     // Spatial decomposition DSP (used when spatial objects are active)
     SpectralSeparator m_spatialSeparator;
     MultibandSplitter m_spatialSplitter;
-    // The side signal reaches the wash by way of the separator's per-band
-    // steering rather than as a plain L - R: within each of the three upper
-    // bands, the frequencies holding ambience are lifted and those holding
-    // panned direct sound are lowered, the band's energy staying where it
-    // was. It is split by its own instance of the same crossovers, so every
-    // band of it lines up with the L/R bands above.
-    MultibandSplitter m_steerSplitter;
-    std::vector<float> m_sSteerSide;
-    std::vector<float> m_sSteerBand[4];
+    // The wash is built from the separator's ambience pair rather than from a
+    // plain L - R: the left objects from the left ambience and the right
+    // objects from the right, with panned direct sound turned down in both.
+    // Where a centred source rules, the pair is the side signal and its
+    // inverse, which is what every wash pair was fed before; where the
+    // recording's own ambience rules, the two sides are unrelated, as they
+    // were recorded. Split by its own instance of the same crossovers, so
+    // every band of it lines up with the L/R bands above.
+    MultibandSplitter m_ambSplitter;
+    std::vector<float> m_sAmbSrcL, m_sAmbSrcR;
+    std::vector<float> m_sAmbBandL[4], m_sAmbBandR[4];
     StereoCorrelationAnalyzer m_spatialCorrelation;
     TransientDetector m_spatialTransients;
     // --- Bass management at LfeCutoffHz(), shared by both spatial paths ---
@@ -250,16 +252,18 @@ private:
     int   SubLevelIndex() const;
     float SubLevelDb() const { return kSubLevelChoicesDb[SubLevelIndex()]; }
     float SubLevelLinear() const { return std::pow(10.0f, SubLevelDb() / 20.0f); }
-    // [0]SL [1]SR [2]BL [3]BR [4]TFL [5]TFR [6]TBL [7]TBR. Every pair is fed
-    // its blend in antiphase and runs allpass chains held ~180 degrees apart
-    // from below its wash corner upward, so the two copies add at the seat
-    // instead of cancelling wherever the head sums them.
+    // [0]SL [1]SR [2]BL [3]BR [4]TFL [5]TFR [6]TBL [7]TBR. Wherever a pair's
+    // two blends are the side signal and its inverse, which is wherever a
+    // centred source rules and everywhere below 200 Hz, they are in antiphase,
+    // so each pair runs allpass chains held ~180 degrees apart from below its
+    // wash corner upward and the two copies add at the seat instead of
+    // cancelling wherever the head sums them.
     Decorrelator m_spatialDecorr[8];
     bool m_spatialDspInitialized = false;
 
     // Pre-allocated scratch buffers (avoids heap allocation on audio thread)
     std::vector<float> m_sBandL[4], m_sBandR[4];
-    std::vector<float> m_sSide0, m_sSide1, m_sSide2, m_sSide3;
+    std::vector<float> m_sSideL[4], m_sSideR[4];   // wash source bands, trimmed
     std::vector<float> m_sFullMid, m_sTransients, m_sScratch;
     std::vector<float> m_sSurrL, m_sSurrR, m_sHeightL, m_sHeightR;
     std::vector<float> m_sAmbL, m_sAmbR;

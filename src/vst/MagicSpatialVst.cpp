@@ -959,9 +959,12 @@ void MagicSpatialVst::InitSpatialDsp() {
 
     m_spatialSeparator.Initialize(sr, maxFrames);
     m_spatialSplitter.Initialize(sr, maxFrames);
-    m_steerSplitter.Initialize(sr, maxFrames);
-    m_sSteerSide.resize(maxFrames);
-    for (auto& v : m_sSteerBand) v.resize(maxFrames);
+    m_ambSplitter.Initialize(sr, maxFrames);
+    m_sAmbSrcL.resize(maxFrames); m_sAmbSrcR.resize(maxFrames);
+    for (auto& v : m_sAmbBandL) v.resize(maxFrames);
+    for (auto& v : m_sAmbBandR) v.resize(maxFrames);
+    for (auto& v : m_sSideL) v.resize(maxFrames);
+    for (auto& v : m_sSideR) v.resize(maxFrames);
     m_spatialCorrelation.Initialize(sr);
     m_spatialTransients.Initialize(sr);
     m_lfeCutoffApplied = 0.0f;  // forces a coefficient design on the first block
@@ -1021,8 +1024,6 @@ void MagicSpatialVst::InitSpatialDsp() {
         m_sBandL[b].resize(maxFrames);
         m_sBandR[b].resize(maxFrames);
     }
-    m_sSide0.resize(maxFrames); m_sSide1.resize(maxFrames);
-    m_sSide2.resize(maxFrames); m_sSide3.resize(maxFrames);
     m_sFullMid.resize(maxFrames); m_sTransients.resize(maxFrames);
     m_sScratch.resize(maxFrames);
     m_sSurrL.resize(maxFrames); m_sSurrR.resize(maxFrames);
@@ -1196,7 +1197,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // downstream analysis runs on the delayed signals so nothing desyncs.
     m_spatialSeparator.Process(inL, inR, frames,
                                m_sDelayedL.data(), m_sDelayedR.data(), m_sCenter.data(),
-                               m_sSteerSide.data());
+                               m_sAmbSrcL.data(), m_sAmbSrcR.data());
 
     // Global output normalization: scale all three separator outputs so the
     // total acoustic energy from ~8 active speakers matches the 2-speaker
@@ -1209,7 +1210,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         m_sDelayedL[i] *= kGlobalOutputGain;
         m_sDelayedR[i] *= kGlobalOutputGain;
         m_sCenter[i]   *= kGlobalOutputGain;
-        m_sSteerSide[i] *= kGlobalOutputGain;
+        m_sAmbSrcL[i]  *= kGlobalOutputGain;
+        m_sAmbSrcR[i]  *= kGlobalOutputGain;
     }
 
     const float* L = m_sDelayedL.data();
@@ -1244,11 +1246,14 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     float* bandR[4] = {m_sBandR[0].data(), m_sBandR[1].data(), m_sBandR[2].data(), m_sBandR[3].data()};
     m_spatialSplitter.Process(rL, rR, frames, bandL, bandR);
 
-    // The steered side signal through the same crossovers. With nothing to
-    // steer these are exactly (bandL - bandR) / 2.
-    float* steerBand[4] = {m_sSteerBand[0].data(), m_sSteerBand[1].data(),
-                           m_sSteerBand[2].data(), m_sSteerBand[3].data()};
-    m_steerSplitter.ProcessMono(m_sSteerSide.data(), frames, steerBand);
+    // The ambience pair through the same crossovers. Where a centred source
+    // rules, and everywhere below 200 Hz, ambBandL is (bandL - bandR) / 2 and
+    // ambBandR its inverse.
+    float* ambBandL[4] = {m_sAmbBandL[0].data(), m_sAmbBandL[1].data(),
+                          m_sAmbBandL[2].data(), m_sAmbBandL[3].data()};
+    float* ambBandR[4] = {m_sAmbBandR[0].data(), m_sAmbBandR[1].data(),
+                          m_sAmbBandR[2].data(), m_sAmbBandR[3].data()};
+    m_ambSplitter.Process(m_sAmbSrcL.data(), m_sAmbSrcR.data(), frames, ambBandL, ambBandR);
 
     // Aliases for readability (residual bands)
     float* bL1 = bandL[1]; float* bL2 = bandL[2]; float* bL3 = bandL[3];
@@ -1321,7 +1326,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         spatialExtGain = m_smoothSpatialExtGain;
     }
 
-    // --- Per-band sides (steered side signal -> already centre-free) ---
+    // --- Per-band wash sources (the ambience pair -> already centre-free) ---
     // All four bands precomputed so each spatial object can carry the full
     // bandwidth (and Dolby's bass management can then route low frequencies
     // to LFE / capable speakers per the user's physical layout).
@@ -1342,23 +1347,31 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     for (int b = 0; b < 4; ++b) {
         const float* bl = bandL[b];
         const float* br = bandR[b];
-        const float* sb = steerBand[b];
+        const float* al = ambBandL[b];
+        const float* ar = ambBandR[b];
         float es = 0.0f, eb = 0.0f;
         for (uint32_t i = 0; i < frames; ++i) {
-            const float sd = sb[i];
-            es += sd * sd;
+            // Mean of the two sides, which for a side signal and its inverse
+            // is the side energy itself.
+            es += 0.5f * (al[i] * al[i] + ar[i] * ar[i]);
             eb += bl[i] * bl[i] + br[i] * br[i];
         }
         bandSideE[b] = es;
         bandBypassE[b] = eb;
     }
 
-    for (uint32_t i = 0; i < frames; ++i) {
-        m_sSide0[i] = steerBand[0][i] * kBandBalance[0] * m_washBandGain[0];
-        m_sSide1[i] = steerBand[1][i] * kBandBalance[1] * m_washBandGain[1];
-        m_sSide2[i] = steerBand[2][i] * kBandBalance[2] * m_washBandGain[2];
-        m_sSide3[i] = steerBand[3][i] * kBandBalance[3] * m_washBandGain[3];
+    for (int b = 0; b < 4; ++b) {
+        const float g = kBandBalance[b] * m_washBandGain[b];
+        for (uint32_t i = 0; i < frames; ++i) {
+            m_sSideL[b][i] = ambBandL[b][i] * g;
+            m_sSideR[b][i] = ambBandR[b][i] * g;
+        }
     }
+    // Every wash pair below takes its left blend from sideL and its right
+    // from sideR. The right bands already carry the inversion wherever the
+    // pair is side-like, so the blends are not negated again.
+    float* sideL[4] = {m_sSideL[0].data(), m_sSideL[1].data(), m_sSideL[2].data(), m_sSideL[3].data()};
+    float* sideR[4] = {m_sSideR[0].data(), m_sSideR[1].data(), m_sSideR[2].data(), m_sSideR[3].data()};
 
     // --- Feature 3: Per-band ambience factors from spectral variance ---
     float ambFactor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -1647,21 +1660,24 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     {
         for (uint32_t i = 0; i < frames; ++i) {
             const float tDuck = 1.0f - m_sTransients[i] * 0.5f;
-            float blend = m_sSide1[i] * 3.50f * ambFactor[1] * sw[1] * tDuck
-                        + m_sSide3[i] * 3.75f * ambFactor[3] * sw[3]
-                        + m_sSide0[i] * 1.50f * ambFactor[0]
-                        + m_sSide2[i] * 1.50f * ambFactor[2];
-            // Top-back fold (only when no physical top-back pair): the rear
-            // physical pair receives every band of the would-be top-back
-            // content. It rides the same chains as the rest of the blend;
-            // the top-front fold has its own chain design, so the two
-            // remain distinct cues.
-            if (!hasTopBack) {
-                blend += (m_sSide0[i] * 1.50f + m_sSide1[i] * 1.50f
-                        + m_sSide2[i] * 2.50f + m_sSide3[i] * 3.50f) * tDuck;
-            }
-            m_sAmbL[i] =  blend;
-            m_sAmbR[i] = -blend;
+            auto blendOf = [&](float* const* s) {
+                float blend = s[1][i] * 3.50f * ambFactor[1] * sw[1] * tDuck
+                            + s[3][i] * 3.75f * ambFactor[3] * sw[3]
+                            + s[0][i] * 1.50f * ambFactor[0]
+                            + s[2][i] * 1.50f * ambFactor[2];
+                // Top-back fold (only when no physical top-back pair): the rear
+                // physical pair receives every band of the would-be top-back
+                // content. It rides the same chains as the rest of the blend;
+                // the top-front fold has its own chain design, so the two
+                // remain distinct cues.
+                if (!hasTopBack) {
+                    blend += (s[0][i] * 1.50f + s[1][i] * 1.50f
+                            + s[2][i] * 2.50f + s[3][i] * 3.50f) * tDuck;
+                }
+                return blend;
+            };
+            m_sAmbL[i] = blendOf(sideL);
+            m_sAmbR[i] = blendOf(sideR);
         }
         m_spatialDecorr[0].Process(m_sAmbL.data(), m_sSurrL.data(), frames);
         m_spatialDecorr[1].Process(m_sAmbR.data(), m_sSurrR.data(), frames);
@@ -1698,10 +1714,13 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     {
         for (uint32_t i = 0; i < frames; ++i) {
             const float tDuck = 1.0f - m_sTransients[i] * 0.5f;
-            const float blend = m_sSide2[i] * 5.00f * sw[2] * tDuck
-                              + m_sSide0[i] * 1.50f + m_sSide1[i] * 1.25f + m_sSide3[i] * 1.25f;
-            m_sAmbL[i] =  blend;
-            m_sAmbR[i] = -blend;
+            auto blendOf = [&](float* const* s) {
+                const float blend = s[2][i] * 5.00f * sw[2] * tDuck
+                                  + s[0][i] * 1.50f + s[1][i] * 1.25f + s[3][i] * 1.25f;
+                return blend;
+            };
+            m_sAmbL[i] = blendOf(sideL);
+            m_sAmbR[i] = blendOf(sideR);
         }
         m_spatialDecorr[2].Process(m_sAmbL.data(), m_sSurrL.data(), frames);
         m_spatialDecorr[3].Process(m_sAmbR.data(), m_sSurrR.data(), frames);
@@ -1767,17 +1786,20 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             // ceiling bounce of two small drivers at nearly the fronts' level
             // in the low-mids, which is heard as the whole image lifting and
             // brightening.
-            float frontBlend = m_sSide0[i] * 6.0f + m_sSide1[i] * 6.0f * sw[1]
-                             + m_sSide2[i] * 4.5f * sw[2] + m_sSide3[i] * 1.5f * sw[3];
-            if (!hasTopBack) {
-                frontBlend += m_sSide2[i] * 2.0f * sw[2] + m_sSide3[i] * 1.5f * sw[3];
-            }
-            // Not transient-ducked: the heights have no pre-delay and no
-            // diffuser, so a transient from above arrives with the fronts and
-            // reinforces rather than echoes. Ducking them whole made the
-            // ceiling drop out on every beat.
-            m_sAmbL[i] =  frontBlend;
-            m_sAmbR[i] = -frontBlend;
+            auto blendOf = [&](float* const* s) {
+                float frontBlend = s[0][i] * 6.0f + s[1][i] * 6.0f * sw[1]
+                                 + s[2][i] * 4.5f * sw[2] + s[3][i] * 1.5f * sw[3];
+                if (!hasTopBack) {
+                    frontBlend += s[2][i] * 2.0f * sw[2] + s[3][i] * 1.5f * sw[3];
+                }
+                // Not transient-ducked: the heights have no pre-delay and no
+                // diffuser, so a transient from above arrives with the fronts and
+                // reinforces rather than echoes. Ducking them whole made the
+                // ceiling drop out on every beat.
+                return frontBlend;
+            };
+            m_sAmbL[i] = blendOf(sideL);
+            m_sAmbR[i] = blendOf(sideR);
         }
         m_spatialDecorr[4].Process(m_sAmbL.data(), m_sHeightL.data(), frames);
         m_spatialDecorr[5].Process(m_sAmbR.data(), m_sHeightR.data(), frames);
@@ -1798,10 +1820,13 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             // physical top-back drivers (which may have their own crossover
             // to LFE just like any other speaker pair).
             for (uint32_t i = 0; i < frames; ++i) {
-                float backBlend = m_sSide0[i] * 2.0f + m_sSide1[i] * 2.0f * sw[1]
-                                + m_sSide2[i] * 3.5f * sw[2] + m_sSide3[i] * 5.0f * sw[3];
-                m_sAmbL[i] =  backBlend;
-                m_sAmbR[i] = -backBlend;
+                auto blendOf = [&](float* const* s) {
+                    float backBlend = s[0][i] * 2.0f + s[1][i] * 2.0f * sw[1]
+                                    + s[2][i] * 3.5f * sw[2] + s[3][i] * 5.0f * sw[3];
+                    return backBlend;
+                };
+                m_sAmbL[i] = blendOf(sideL);
+                m_sAmbR[i] = blendOf(sideR);
             }
             m_spatialDecorr[6].Process(m_sAmbL.data(), m_sHeightL.data(), frames);
             m_spatialDecorr[7].Process(m_sAmbR.data(), m_sHeightR.data(), frames);
