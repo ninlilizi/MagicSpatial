@@ -60,6 +60,10 @@ Requires Visual Studio 2025 (v145 toolset). No external dependencies.
 Open MagicSpatial.sln, select Release | x64, Build. Output: build\Release\MagicSpatial.dll
 ```
 
+## Measuring
+
+`tools/` holds a bench that runs the plugin's own code on a WAV with no audio device, and microphone tests for echo, speaker timing and bass level. See [tools/README.md](tools/README.md).
+
 ## License
 
 [MIT](LICENSE)

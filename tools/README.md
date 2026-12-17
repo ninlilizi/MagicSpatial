@@ -1,0 +1,96 @@
+# Measuring tools
+
+Two sets of tools for checking the upmix by measurement instead of by ear. Neither is part of the plugin build.
+
+- **Bench** (`bench/`): compiles the plugin's own sources with a stand-in for the spatial audio writer, runs a WAV through it with no audio device, and reports what each speaker group is sent.
+- **Microphone** (`mic/`): plays test signals through the real system, records them with the default recording device, and compares recordings.
+
+## Building
+
+From Git Bash with `cl.exe` on the PATH (a Visual Studio developer prompt):
+
+```
+bash tools/build.sh
+```
+
+Everything is built into `build/TimingTest/`, which git ignores.
+
+## Bench
+
+```
+bash tools/bench.sh "track one.wav" "track two.wav"
+```
+
+Takes stereo PCM WAVs at any sample rate and prints, for the plugin as it stands in `src/`:
+
+1. **A known-ingredient scene.** A synthetic mix of a centred voice, centred drum hits, a plucked lead panned left and unrelated left/right reverberation, with each ingredient traced into every speaker feed, and the lead's attack against its sustain.
+2. **Per track:** the power of each speaker group against plain stereo, how far the heights dip against the rears, how much the left-right balance of the rears and heights moves and whether it follows the fronts, a third-octave chart of total power against plain stereo, and every moment a feed exceeds the output stage's soft knee with what the rounding costs.
+
+`build/TimingTest/bands.exe <wav> [seconds] [<param index> <value> ...]` runs the band chart alone and can set plugin parameters, for example `6 0` for BassMgmt = Plugin.
+
+To measure a change without editing the source:
+
+```
+bash tools/variant.sh <name> <file under src/> <sed expression> <wav> [...]
+```
+
+It copies `src/`, applies the one edit, builds the bench against the copy and runs `bench.sh` on it.
+
+### Reference figures
+
+Stereo path, defaults (5.1.2, Heights +6 dB, Rears 0 dB, BassMgmt Receiver), as of the commit that added these tools.
+
+| Scene figure | Value |
+|---|---|
+| Centred voice: centre / rear L / rear R | -11.8 / -15.7 / -14.3 dB |
+| Lead panned left: rear L / rear R | -6.8 / -13.7 dB |
+| Lead panned left: height L / height R | -11.1 / -18.0 dB |
+| Lead attack in the heights (sustain) | -13.9 dB (-8.0 dB) |
+
+On two full-length reference tracks, a dense electronic mix with near-mono bass and a rock mix with wide bass:
+
+| Track figure | Near-mono bass | Wide bass |
+|---|---|---|
+| Total power against plain stereo, whole band | +0.3 dB | +1.4 dB |
+| Largest departure in any third octave | +1.5 dB at 250 Hz | +2.8 dB at 160 Hz |
+| Rears / heights against plain stereo | -7.0 / -9.2 dB | -5.0 / -4.9 dB |
+| Left-right movement 400 Hz-4 kHz: fronts / rears | 3.0 / 2.6 dB | 2.0 / 1.3 dB |
+| Agreement of the rears' lean with the fronts' | 0.77 | 0.71 |
+| Time a height feed spends over the soft knee | none | 5-7 ms in 203 s |
+
+## Microphone
+
+All recordings are mono float WAVs from the default recording device. The microphone must not move and the playback volume must not change between the recordings being compared.
+
+### Echo: what the upmix adds in time
+
+```
+build\TimingTest\record.exe 24 off.wav play     (plugin disabled)
+build\TimingTest\record.exe 24 on.wav play      (plugin running)
+build\TimingTest\compare.exe off.wav on.wav
+```
+
+`record.exe ... play` plays short sweeps as a centred, a left-only, a right-only and an antiphase sound. `compare.exe` reports, for each, the strongest arrival in windows before and after the main arrival, in dB under it, for both recordings. An arrival the plugin adds shows as a figure well above the plugin-off column. Recordings of the same build taken hours apart differed by up to about 3 dB in the late windows, so smaller differences mean nothing.
+
+### Arrival time and level of each speaker
+
+Set Monitor to "Timing test", then:
+
+```
+build\TimingTest\record.exe 20 seat.wav
+build\TimingTest\analyse.exe seat.wav
+```
+
+The plugin sends a sweep to each speaker in turn. `analyse.exe` reports each speaker's arrival time and level against the front left. Every speaker must be connected, or the labels shift.
+
+### Bass level between two settings
+
+```
+build\TimingTest\record.exe 25 a.wav bass
+build\TimingTest\record.exe 25 b.wav bass
+build\TimingTest\basscmp.exe a.wav b.wav
+```
+
+Plays steady centred tones at 30, 40, 50, 80 and 160 Hz and reports each tone's level in both recordings, how far it stands above the room's noise, and the difference. A tone less than about 10 dB above the room cannot be trusted. The 160 Hz tone is a control when comparing bass-management settings, since it should not change.
+
+`record.exe ... tone` plays pink noise for a tonal comparison. A single fixed microphone cannot judge tone when the set of playing speakers changes between recordings, so no analysis tool is provided for it; use the bench.
