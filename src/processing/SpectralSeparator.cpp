@@ -113,7 +113,6 @@ void SpectralSeparator::Initialize(float sampleRate, uint32_t /*maxFrameCount*/)
     m_steerRR.assign(kNumBins, 0.0f);
     m_steerLR.assign(kNumBins, 0.0f);
     m_steerSideGain.assign(kNumBins, 1.0f);
-    m_steerMidGain.assign(kNumBins, 0.0f);
     m_steerLeanL.assign(kNumBins, 1.0f);
     m_steerLeanR.assign(kNumBins, 1.0f);
     m_steerStartBin = std::min(kNumBins, static_cast<int>(std::ceil(kSteerStartHz / binSpacingHz)));
@@ -331,8 +330,8 @@ void SpectralSeparator::ProcessFrame() {
 }
 
 void SpectralSeparator::BuildAmbience() {
-    // Pass 1: statistics, and from them each bin's side gain and mid
-    // admittance. Only the real part of the cross-spectrum is kept,
+    // Pass 1: statistics, and from them each bin's side gain and lean.
+    // Only the real part of the cross-spectrum is kept,
     // so a pair in quadrature reads as unrelated, exactly as it would to a
     // correlation taken on the waveforms.
     //
@@ -384,17 +383,7 @@ void SpectralSeparator::BuildAmbience() {
         // the ambience whole and kSteerFloor of the direct part's amplitude.
         const float ambient = side * (1.0f - direct);
         const float kept = ambient + kSteerFloor * kSteerFloor * (side - ambient);
-        float mask = 0.0f;
-        if (m_admitMid && mid > kEps) {
-            mask = std::clamp((ambient / mid - kSteerMidKnee) / (1.0f - kSteerMidKnee),
-                              0.0f, 1.0f);
-        }
-        // The admitted mid adds energy the plain feed never had; scale the
-        // bin back to the energy of its kept side signal alone.
-        const float pair = mask * mask * mid + kept;
-        const float scale = (pair > kEps) ? std::sqrt(kept / pair) : 1.0f;
-        m_steerSideGain[k] = scale * ((side > kEps) ? std::sqrt(kept / side) : 1.0f);
-        m_steerMidGain[k]  = scale * mask;
+        m_steerSideGain[k] = (side > kEps) ? std::sqrt(kept / side) : 1.0f;
         m_steerLeanL[k] = std::sqrt(1.0f + lean);
         m_steerLeanR[k] = std::sqrt(1.0f - lean);
     }
@@ -405,18 +394,16 @@ void SpectralSeparator::BuildAmbience() {
     // conj(A) + j conj(B).
     const std::complex<float> j(0.0f, 1.0f);
     for (int k = 0; k < kNumBins; ++k) {
-        const std::complex<float> M = (m_fftBufL[k] + m_fftBufR[k]) * 0.5f;
         const std::complex<float> S = (m_fftBufL[k] - m_fftBufR[k]) * 0.5f;
         std::complex<float> AL = S, AR = -S;
         if (k >= m_steerStartBin) {
             const std::complex<float> Sa = S * m_steerSideGain[k];
-            const std::complex<float> Ma = M * m_steerMidGain[k];
             // Fade in from the plain pair over the first few bins.
             const int into = k - m_steerStartBin + 1;
             const float w = (into > kSteerRampBins) ? 1.0f
                           : static_cast<float>(into) / static_cast<float>(kSteerRampBins + 1);
-            AL = S + ((Ma + Sa * m_steerLeanL[k]) - S) * w;
-            AR = -S + ((Ma - Sa * m_steerLeanR[k]) + S) * w;
+            AL = S + (Sa * m_steerLeanL[k] - S) * w;
+            AR = -S + (S - Sa * m_steerLeanR[k]) * w;
         }
         m_fftBufA[k] = AL + j * AR;
         if (k > 0 && k < kFftSize / 2) {

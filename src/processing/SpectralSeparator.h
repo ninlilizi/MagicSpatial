@@ -34,11 +34,6 @@ public:
 
     void Initialize(float sampleRate, uint32_t maxFrameCount);
 
-    // Whether any mid is admitted into the ambience pair. With it off the
-    // pair is the kept side signal and its inverse throughout. Off by
-    // default, see kSteerAdmitMid.
-    void SetAdmitMid(bool admit) { m_admitMid = admit; }
-
     // Process a block. All output buffers must be at least frameCount samples.
     // outAmbienceL/R may both be null, in which case that work is skipped.
     void Process(const float* inputL, const float* inputR, uint32_t frameCount,
@@ -65,22 +60,17 @@ public:
     //     with it: subtracting would put the voice into the surrounds
     //     wherever an instrument shares its bin. Turned down, the side signal
     //     stays what it always was, free of the centre.
-    //   - The mid holds the centre, the panned sources and the half of the
-    //     ambience that L and R happen to share. Nothing can part them, so
-    //     the mid is admitted by a gain: the ambient side energy over the mid
-    //     energy, the two halves of the ambience being equal on average,
-    //     less kSteerMidKnee so that a bin the centre has any real hold on
-    //     admits none. A bin of pure ambience admits everything.
     //
-    //   ambienceL = admitted mid + kept side
-    //   ambienceR = admitted mid - kept side
+    //   ambienceL =  kept side
+    //   ambienceR = -kept side
     //
-    // Where the bin is all ambience these are L and R themselves, unrelated
-    // as the recording made them. Where a centred source rules they are the
-    // side signal and its inverse, the plain feed exactly.
+    // before the lean described below shares it between the two. No mid is
+    // let into the pair. The mid holds the centre, the panned sources and
+    // the half of the ambience that L and R happen to share, and nothing can
+    // part them: admitting it by a gain that opened only where a bin was all
+    // ambience was built, and in a full mix it opened next to nowhere,
+    // since nearly every bin has a centred sound in it.
     //
-    // Each bin is then scaled so the pair carries the energy of that bin's
-    // kept side signal, sent to both sides as the plain feed sends it.
     // Ambience therefore plays at the level the plain feed gave it, whatever
     // else is sounding, and what the pair loses against the plain feed is
     // the panned direct sound and nothing more. Every gain depends only on
@@ -94,19 +84,7 @@ public:
     // stays in it to keep it dry.
     static constexpr float kSteerFloor    = 0.40f;   // share of direct side signal kept
     static constexpr float kSteerSignif   = 0.20f;   // mid/side coherence taken as chance
-    static constexpr float kSteerMidKnee  = 0.25f;   // ambient share of the mid below which none is admitted
     static constexpr float kSteerStatsTau = 0.100f;  // seconds, L/R statistics
-    // The mid is not admitted. With it, a sound that differs between L and R
-    // (a stereo-miked instrument, a pad, a doubled part) came out of the left
-    // surround as 0.69 of the left front's own signal and little else. A
-    // copy of one front speaker playing from the surround on the same side
-    // pulls the sound out to the side wall, and whatever small time
-    // difference there is between the two is heard as an echo there. Without
-    // it each surround plays the difference of the two fronts, which is
-    // neither front's signal and does not image as a copy of either. The
-    // direct-sound steering above is untouched. Everything said above about
-    // the admitted mid describes the pair with this on.
-    static constexpr bool  kSteerAdmitMid = false;
 
     // The kept side signal is shared between the two sides by where its
     // sound sits. The plain pair gives both sides the same signal at the
@@ -191,14 +169,12 @@ private:
 
     // --- Ambience pair state ---
     bool  m_steerWanted = false;
-    bool  m_admitMid = kSteerAdmitMid;
     int   m_steerStartBin = 0;                 // bins below this are the plain side pair
     float m_steerStatsAlpha = 0.0f;
     std::vector<float> m_steerLL;              // smoothed |L|^2 per bin
     std::vector<float> m_steerRR;              // smoothed |R|^2
     std::vector<float> m_steerLR;              // smoothed Re{L conj(R)}
     std::vector<float> m_steerSideGain;        // gain on the side signal per bin
-    std::vector<float> m_steerMidGain;         // gain on the mid signal per bin
     std::vector<float> m_steerLeanL;           // share of the kept side given to the left, as a gain
     std::vector<float> m_steerLeanR;           // and to the right
     // Both outputs ride one inverse transform: left in the real part, right
