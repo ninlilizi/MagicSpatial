@@ -34,6 +34,11 @@ public:
 
     void Initialize(float sampleRate, uint32_t maxFrameCount);
 
+    // Whether any mid is admitted into the ambience pair. With it off the
+    // pair is the kept side signal and its inverse throughout. Off by
+    // default, see kSteerAdmitMid.
+    void SetAdmitMid(bool admit) { m_admitMid = admit; }
+
     // Process a block. All output buffers must be at least frameCount samples.
     // outAmbienceL/R may both be null, in which case that work is skipped.
     void Process(const float* inputL, const float* inputR, uint32_t frameCount,
@@ -91,6 +96,17 @@ public:
     static constexpr float kSteerSignif   = 0.20f;   // mid/side coherence taken as chance
     static constexpr float kSteerMidKnee  = 0.25f;   // ambient share of the mid below which none is admitted
     static constexpr float kSteerStatsTau = 0.100f;  // seconds, L/R statistics
+    // The mid is not admitted. With it, a sound that differs between L and R
+    // (a stereo-miked instrument, a pad, a doubled part) came out of the left
+    // surround as 0.69 of the left front's own signal and little else. A
+    // copy of one front speaker playing from the surround on the same side
+    // pulls the sound out to the side wall, and whatever small time
+    // difference there is between the two is heard as an echo there. Without
+    // it each surround plays the difference of the two fronts, which is
+    // neither front's signal and does not image as a copy of either. The
+    // direct-sound steering above is untouched. Everything said above about
+    // the admitted mid describes the pair with this on.
+    static constexpr bool  kSteerAdmitMid = false;
 
     void Reset();
 
@@ -157,6 +173,7 @@ private:
 
     // --- Ambience pair state ---
     bool  m_steerWanted = false;
+    bool  m_admitMid = kSteerAdmitMid;
     int   m_steerStartBin = 0;                 // bins below this are the plain side pair
     float m_steerStatsAlpha = 0.0f;
     std::vector<float> m_steerLL;              // smoothed |L|^2 per bin

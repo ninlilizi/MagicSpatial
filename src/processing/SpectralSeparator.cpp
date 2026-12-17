@@ -377,7 +377,7 @@ void SpectralSeparator::BuildAmbience() {
         const float ambient = side * (1.0f - direct);
         const float kept = ambient + kSteerFloor * kSteerFloor * (side - ambient);
         float mask = 0.0f;
-        if (mid > kEps) {
+        if (m_admitMid && mid > kEps) {
             mask = std::clamp((ambient / mid - kSteerMidKnee) / (1.0f - kSteerMidKnee),
                               0.0f, 1.0f);
         }

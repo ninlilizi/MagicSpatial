@@ -45,11 +45,12 @@ enum class SpeakerLayout {
 //   6 - BassMgmt: Plugin / Receiver - who owns the speaker crossovers
 //   7 - Heights:  0..+12 dB on the height speakers of the stereo upmix
 //   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
+//   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 9;
+    static constexpr int kNumParams  = 10;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -87,8 +88,8 @@ private:
 
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
-    // to the volume slider (nine 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 340, 370};
+    // to the volume slider (ten 30-pixel rows from y = 10, then label and slider).
+    ERect m_editorRect{0, 0, 370, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -166,6 +167,16 @@ private:
     int   RearLevelIndex() const;
     float RearLevelDb() const { return kRearLevelChoicesDb[RearLevelIndex()]; }
     float RearLevelLinear() const { return std::pow(10.0f, RearLevelDb() / 20.0f); }
+
+    // A listening aid, not a voicing: plays the stereo upmix with one group
+    // of speakers silenced, or with one group alone, so a fault heard in the
+    // room can be traced to the speakers that make it. The four groups are
+    // the fronts (with the sub), the centre, the rears (side and back
+    // objects) and the heights. Nothing upstream changes, so each group
+    // plays exactly what it plays under All. Combo encoding is sel / 7.
+    static constexpr int kMonitorCount = 8;
+    float m_paramMonitor = 0.0f;  // All
+    int   MonitorIndex() const;
 
 
     // Processing state

@@ -28,6 +28,23 @@ enum EditorCtrlID {
     ID_BASS_MGMT_COMBO    = 1009,
     ID_HEIGHTS_COMBO      = 1010,
     ID_REARS_COMBO        = 1011,
+    ID_MONITOR_COMBO      = 1012,
+};
+
+// Monitor choices: the name shown in the editor, the 8-character form a host
+// shows, and which of the four speaker groups each one lets through.
+static constexpr int kMonitorChoices = 8;
+static const char* const kMonitorNames[kMonitorChoices] = {
+    "All", "Mute heights", "Mute rears", "Mute centre",
+    "Heights only", "Rears only", "Centre only", "Fronts only"
+};
+static const char* const kMonitorShort[kMonitorChoices] = {
+    "All", "NoHeight", "NoRears", "NoCentre", "Heights", "Rears", "Centre", "Fronts"
+};
+struct MonitorGroups { float front, centre, rear, height; };
+static constexpr MonitorGroups kMonitorGroups[kMonitorChoices] = {
+    {1, 1, 1, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}, {1, 0, 1, 1},
+    {0, 0, 0, 1}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}
 };
 
 // Master-gain parameter mapping. Normalized 0..1 ↔ -12..+12 dB, 0.5 = unity.
@@ -90,6 +107,9 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             else if (id == ID_REARS_COMBO) {
                 plugin->m_paramRears = static_cast<float>(sel) / 4.0f;
+            }
+            else if (id == ID_MONITOR_COMBO) {
+                plugin->m_paramMonitor = static_cast<float>(sel) / 7.0f;
             }
         }
         return 0;
@@ -452,6 +472,24 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         SendMessageW(rearCombo, CB_SETCURSEL, RearLevelIndex(), 0);
         y += 30;
 
+        // --- Monitor combo ---
+        // Listening aid: silence one speaker group of the upmix, or hear one
+        // alone. Leave on All for normal use.
+        CreateWindowW(L"STATIC", L"Monitor:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
+        HWND monCombo = CreateWindowW(L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+            ctrlX, y, ctrlW, 220, hwnd,
+            reinterpret_cast<HMENU>(ID_MONITOR_COMBO), hInst, nullptr);
+        for (int i = 0; i < kMonitorCount; ++i) {
+            wchar_t txt[24];
+            swprintf(txt, 24, L"%hs", kMonitorNames[i]);
+            SendMessageW(monCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
+        }
+        SendMessageW(monCombo, CB_SETCURSEL, MonitorIndex(), 0);
+        y += 30;
+
         // --- Master Volume (shared-mode output gain) ---
         // Continuous -12..+12 dB trim on everything we emit. Helpful when
         // shared-mode Atmos arrives quieter than stereo. Does NOT touch
@@ -513,6 +551,7 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 6: CopyParamString(buf, "BassMgmt"); break;
             case 7: CopyParamString(buf, "Heights"); break;
             case 8: CopyParamString(buf, "Rears"); break;
+            case 9: CopyParamString(buf, "Monitor"); break;
             }
         }
         return 0;
@@ -568,6 +607,9 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 8:
                 std::snprintf(buf, kVstMaxParamStrLen + 1, "%+.1f dB", RearLevelDb());
                 break;
+            case 9:
+                CopyParamString(buf, kMonitorShort[MonitorIndex()]);
+                break;
             }
         }
         return 0;
@@ -614,11 +656,15 @@ void MagicSpatialVst::SetParameter(VstInt32 index, float value) {
     case 8:
         m_paramRears = value;
         break;
+    case 9:
+        m_paramMonitor = value;
+        break;
     }
 }
 
 void MagicSpatialVst::LogRenderState(InputLayout layout) {
     const long long key = (static_cast<long long>(RearLevelIndex()) << 32)
+                  | (static_cast<long long>(MonitorIndex()) << 36)
                   | (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
                   | ((ReceiverBassMgmt() ? 1 : 0) << 8)
                   | (static_cast<int>(m_paramMode * 4.0f + 0.5f) << 9)
@@ -629,11 +675,12 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     if (key != m_loggedParamKey) {
         m_loggedParamKey = key;
         LogMsg("params: Mode=%.2f Speakers=%.2f Surround=%s BassMgmt=%s LfeCut=%d Hz "
-               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Volume=%.2f\n",
+               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Monitor=%s Volume=%.2f\n",
                m_paramMode, m_paramSpeakers, m_paramSurroundPos >= 0.5f ? "Rear" : "Side",
                ReceiverBassMgmt() ? "Receiver" : "Plugin",
                static_cast<int>(LfeCutoffHz()), static_cast<int>(SubLevelDb()),
-               static_cast<int>(HeightLevelDb()), RearLevelDb(), m_paramMasterGain);
+               static_cast<int>(HeightLevelDb()), RearLevelDb(),
+               kMonitorNames[MonitorIndex()], m_paramMasterGain);
     }
     const int state = (m_spatialWriter.IsActive() ? 1 : 0) | (static_cast<int>(layout) << 1);
     if (state != m_loggedRenderState) {
@@ -658,6 +705,12 @@ int MagicSpatialVst::HeightLevelIndex() const {
     return std::clamp(idx, 0, kHeightLevelCount - 1);
 }
 
+int MagicSpatialVst::MonitorIndex() const {
+    static_assert(kMonitorCount == kMonitorChoices, "Monitor tables out of step");
+    int idx = static_cast<int>(m_paramMonitor * 7.0f + 0.5f);
+    return std::clamp(idx, 0, kMonitorCount - 1);
+}
+
 int MagicSpatialVst::RearLevelIndex() const {
     int idx = static_cast<int>(m_paramRears * 4.0f + 0.5f);
     return std::clamp(idx, 0, kRearLevelCount - 1);
@@ -674,6 +727,7 @@ float MagicSpatialVst::GetParameter(VstInt32 index) {
     case 6: return m_paramBassMgmt;
     case 7: return m_paramHeights;
     case 8: return m_paramRears;
+    case 9: return m_paramMonitor;
     default: return 0.0f;
     }
 }
@@ -1624,7 +1678,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // restoring the presence a bare phantom loses — rather than draining the
     // fronts. kCenterSend sets how much discrete centre to add.
     constexpr float kCenterSend = 0.6f;
-    for (uint32_t i = 0; i < frames; ++i) m_sScratch[i] = C[i] * kCenterSend;
+    const MonitorGroups monitor = kMonitorGroups[MonitorIndex()];
+    for (uint32_t i = 0; i < frames; ++i) m_sScratch[i] = C[i] * kCenterSend * monitor.centre;
     m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_VOCAL, m_sScratch.data(), frames);
 
     // --- OBJ_LEFT / OBJ_RIGHT: full delayed L/R, level-restored ---
@@ -1647,6 +1702,10 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     if (!receiverBass) {
         for (auto& f : m_frontHp[0]) f.Process(m_sResidualL.data(), m_sResidualL.data(), frames);
         for (auto& f : m_frontHp[1]) f.Process(m_sResidualR.data(), m_sResidualR.data(), frames);
+    }
+    if (monitor.front == 0.0f) {
+        std::memset(m_sResidualL.data(), 0, frames * sizeof(float));
+        std::memset(m_sResidualR.data(), 0, frames * sizeof(float));
     }
     m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_LEFT, rL, frames);
     m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_RIGHT, rR, frames);
@@ -1710,7 +1769,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         }
         // The Heights and Rears levels ride on their objects after everything
         // the budget has measured, so the budget does not take them back.
-        const float outGain = washGain * ((idx >= 4) ? heightLevel : rearLevel);
+        const float outGain = washGain * ((idx >= 4) ? heightLevel * monitor.height
+                                                     : rearLevel * monitor.rear);
         for (uint32_t i = 0; i < frames; ++i) buf[i] *= outGain;
         m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
     };
@@ -1970,6 +2030,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         for (uint32_t i = 0; i < frames; ++i)
             m_sSubOut[i] += (m_sWashLow[i] + m_sWashLowHeight[i]) * redirect;
     }
+    if (monitor.front == 0.0f) std::memset(m_sSubOut.data(), 0, frames * sizeof(float));
     m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_SUBBASS, m_sSubOut.data(), frames);
 
     // --- Per-band share: shape the wash for the next block ---
