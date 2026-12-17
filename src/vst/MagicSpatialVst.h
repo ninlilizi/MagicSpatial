@@ -173,8 +173,29 @@ private:
     // room can be traced to the speakers that make it. The four groups are
     // the fronts (with the sub), the centre, the rears (side and back
     // objects) and the heights. Nothing upstream changes, so each group
-    // plays exactly what it plays under All. Combo encoding is sel / 7.
-    static constexpr int kMonitorCount = 8;
+    // plays exactly what it plays under All. The last choice is a
+    // measurement, not a listening aid: see EmitTimingTest. Combo encoding
+    // is sel / 8.
+    static constexpr int kMonitorCount = 9;
+    static constexpr int kMonitorTimingTest = 8;
+
+    // Timing test. The upmix is replaced by a short sweep sent to one speaker
+    // at a time: front left, front right, centre, surround left, surround
+    // right, top-front left, top-front right, then one slot of silence that
+    // marks the start of the round. Slots are kTestSlotMs apart to the
+    // sample, so a recording made at the seat gives each speaker's arrival
+    // time against the front left, and its level, from the spacing and height
+    // of the arrivals. The sweep runs kTestSweepLoHz to kTestSweepHiHz, which
+    // every speaker in the set can voice, and compresses to a sharp peak when
+    // the recording is matched against it.
+    static constexpr float kTestSlotMs    = 400.0f;
+    static constexpr float kTestSweepMs   = 20.0f;
+    static constexpr float kTestSweepLoHz = 500.0f;
+    static constexpr float kTestSweepHiHz = 8000.0f;
+    static constexpr float kTestLevel     = 0.25f;
+    std::vector<float> m_testSweep;
+    uint64_t m_testPos = 0;
+    void EmitTimingTest(float** outputs, uint32_t frames);
     float m_paramMonitor = 0.0f;  // All
     int   MonitorIndex() const;
 
@@ -447,6 +468,17 @@ private:
     std::vector<float> m_sWashLow;        // surround wash sum awaiting its lowpass
     std::vector<float> m_sWashLowHeight;  // height wash sum awaiting its lowpass
     std::vector<float> m_sSubOut;   // sub feed, held until the wash folds in
+
+    // --- Height attack duck (see the top-front blend) ---
+    static constexpr float kHeightDuckDepth     = 0.75f;  // 0.75 leaves a quarter: -12 dB
+    static constexpr float kHeightDuckSens      = 2.0f;   // detector reading that gives the full duck is 1 / this
+    static constexpr float kHeightDuckReleaseMs = 30.0f;
+    static constexpr float kHeightLookaheadMs   = 2.0f;
+    TransientDetector m_heightSideTransients;   // hears the side signal above 200 Hz
+    std::vector<float> m_sSideTransients;
+    std::vector<float> m_heightLook[2];
+    int   m_heightLookPos = 0;
+    float m_heightDuckEnv = 0.0f;
 
     // --- Spatial energy budget ---
     // The upmix sprays one stereo pair across up to eight further speakers.

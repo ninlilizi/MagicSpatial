@@ -37,7 +37,7 @@ VSTPlugin: Library "C:\Program Files\EqualizerAPO\VSTPlugins\MagicSpatial.dll"
 | **BassMgmt** | Plugin, Receiver | Receiver |
 | **Heights** | 0 / +3 / +6 / +9 / +12 dB on the upmix's height speakers | +6 dB |
 | **Rears** | 0 / +1.5 / +3 / +4.5 / +6 dB on the upmix's surround speakers | 0 dB |
-| **Monitor** | All, Mute heights / rears / centre, Heights / Rears / Centre / Fronts only | All |
+| **Monitor** | All, Mute heights / rears / centre, Heights / Rears / Centre / Fronts only, Timing test | All |
 
 - **Mode** selects the input path. Auto watches channel activity and picks for you.
 - **Speakers** is only used by the channel-based fallback when spatial audio is unavailable.

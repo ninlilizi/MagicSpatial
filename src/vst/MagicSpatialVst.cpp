@@ -33,18 +33,21 @@ enum EditorCtrlID {
 
 // Monitor choices: the name shown in the editor, the 8-character form a host
 // shows, and which of the four speaker groups each one lets through.
-static constexpr int kMonitorChoices = 8;
+static constexpr int kMonitorChoices = 9;
 static const char* const kMonitorNames[kMonitorChoices] = {
     "All", "Mute heights", "Mute rears", "Mute centre",
-    "Heights only", "Rears only", "Centre only", "Fronts only"
+    "Heights only", "Rears only", "Centre only", "Fronts only",
+    "Timing test"
 };
 static const char* const kMonitorShort[kMonitorChoices] = {
-    "All", "NoHeight", "NoRears", "NoCentre", "Heights", "Rears", "Centre", "Fronts"
+    "All", "NoHeight", "NoRears", "NoCentre", "Heights", "Rears", "Centre", "Fronts",
+    "TimeTest"
 };
 struct MonitorGroups { float front, centre, rear, height; };
 static constexpr MonitorGroups kMonitorGroups[kMonitorChoices] = {
     {1, 1, 1, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}, {1, 0, 1, 1},
-    {0, 0, 0, 1}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}
+    {0, 0, 0, 1}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0},
+    {1, 1, 1, 1}    // Timing test: the upmix is not run at all
 };
 
 // Master-gain parameter mapping. Normalized 0..1 ↔ -12..+12 dB, 0.5 = unity.
@@ -109,7 +112,7 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 plugin->m_paramRears = static_cast<float>(sel) / 4.0f;
             }
             else if (id == ID_MONITOR_COMBO) {
-                plugin->m_paramMonitor = static_cast<float>(sel) / 7.0f;
+                plugin->m_paramMonitor = static_cast<float>(sel) / 8.0f;
             }
         }
         return 0;
@@ -707,7 +710,7 @@ int MagicSpatialVst::HeightLevelIndex() const {
 
 int MagicSpatialVst::MonitorIndex() const {
     static_assert(kMonitorCount == kMonitorChoices, "Monitor tables out of step");
-    int idx = static_cast<int>(m_paramMonitor * 7.0f + 0.5f);
+    int idx = static_cast<int>(m_paramMonitor * 8.0f + 0.5f);
     return std::clamp(idx, 0, kMonitorCount - 1);
 }
 
@@ -1159,6 +1162,28 @@ void MagicSpatialVst::InitSpatialDsp() {
     m_sResidualL.resize(maxFrames); m_sResidualR.resize(maxFrames);
     m_sWashLow.resize(maxFrames); m_sWashLowHeight.resize(maxFrames);
     m_sSubOut.resize(maxFrames);
+    {
+        m_heightSideTransients.Initialize(sr);
+        m_sSideTransients.resize(maxFrames);
+        const int look = std::max(1, static_cast<int>(kHeightLookaheadMs * 0.001f * sr + 0.5f));
+        for (auto& ring : m_heightLook) ring.assign(look, 0.0f);
+        m_heightLookPos = 0;
+        m_heightDuckEnv = 0.0f;
+    }
+
+    // Timing-test sweep: linear in frequency under a Hann window.
+    {
+        const int len = static_cast<int>(kTestSweepMs * sr / 1000.0f + 0.5f);
+        m_testSweep.assign(len, 0.0f);
+        const double T = static_cast<double>(len) / sr;
+        const double rate = (kTestSweepHiHz - kTestSweepLoHz) / T;
+        for (int i = 0; i < len; ++i) {
+            const double t = static_cast<double>(i) / sr;
+            const double phase = 2.0 * 3.14159265358979323846 * (kTestSweepLoHz * t + 0.5 * rate * t * t);
+            const double window = 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * i / (len - 1));
+            m_testSweep[i] = static_cast<float>(kTestLevel * window * std::sin(phase));
+        }
+    }
 
     // Wash bass management. Fixed corners that track the surround and height
     // speakers' own crossovers, not the fronts' LfeCut selector.
@@ -1297,6 +1322,38 @@ void MagicSpatialVst::ApplyLfeCutoff() {
     m_lfeCutoffApplied = wantHz;
 }
 
+void MagicSpatialVst::EmitTimingTest(float** outputs, uint32_t frames) {
+    static const SpatialObjectWriter::ObjectSlot kOrder[7] = {
+        SpatialObjectWriter::OBJ_LEFT, SpatialObjectWriter::OBJ_RIGHT,
+        SpatialObjectWriter::OBJ_VOCAL,
+        SpatialObjectWriter::OBJ_SIDE_LEFT, SpatialObjectWriter::OBJ_SIDE_RIGHT,
+        SpatialObjectWriter::OBJ_TOP_FRONT_L, SpatialObjectWriter::OBJ_TOP_FRONT_R
+    };
+    static const SpatialObjectWriter::ObjectSlot kSilent[5] = {
+        SpatialObjectWriter::OBJ_SUBBASS,
+        SpatialObjectWriter::OBJ_BACK_LEFT, SpatialObjectWriter::OBJ_BACK_RIGHT,
+        SpatialObjectWriter::OBJ_TOP_BACK_L, SpatialObjectWriter::OBJ_TOP_BACK_R
+    };
+    const uint64_t slotLen = static_cast<uint64_t>(kTestSlotMs * m_sampleRate / 1000.0f + 0.5f);
+    const uint64_t sweepLen = m_testSweep.size();
+    float* buf = m_sScratch.data();
+    for (int k = 0; k < 7; ++k) {
+        for (uint32_t i = 0; i < frames; ++i) {
+            const uint64_t pos = m_testPos + i;
+            const uint64_t slot = (pos / slotLen) % 8;      // slot 7 is the silent marker
+            const uint64_t off = pos % slotLen;
+            buf[i] = (slot == static_cast<uint64_t>(k) && off < sweepLen) ? m_testSweep[off] : 0.0f;
+        }
+        m_spatialWriter.SubmitObjectAudio(kOrder[k], buf, frames);
+    }
+    std::memset(buf, 0, frames * sizeof(float));
+    for (auto slot : kSilent) m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
+    m_testPos += frames;
+    for (int ch = 0; ch < kAtmosChannelCount; ++ch) {
+        std::memset(outputs[ch], 0, frames * sizeof(float));
+    }
+}
+
 void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, VstInt32 sampleFrames) {
     InitSpatialDsp();
     ApplyLfeCutoff();
@@ -1306,6 +1363,11 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // SetObjectPosition calls when the override is active, zero calls when
     // not) and ensures consistency with the multichannel path.
     ApplySurroundPositionOverride();
+
+    if (MonitorIndex() == kMonitorTimingTest) {
+        EmitTimingTest(outputs, static_cast<uint32_t>(sampleFrames));
+        return;
+    }
 
     // Feature 2: Correlation-adaptive spatial extension gain (replaces fixed
     // 0.60). Computed after per-band correlation below — declared here so it
@@ -1417,6 +1479,15 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         m_sScratch[i] = (bL1[i] + bR1[i] + bL2[i] + bR2[i] + bL3[i] + bR3[i]) * 0.5f;
     }
     m_spatialTransients.Process(m_sScratch.data(), m_sTransients.data(), frames);
+
+    // A second detector on the SIDE signal, for the height duck alone. The
+    // one above hears the mid, and a sound in antiphase between the channels
+    // has no mid at all: measured, such a sound went to the heights unducked
+    // and came back from the room as loud as it arrived.
+    for (uint32_t i = 0; i < frames; ++i) {
+        m_sScratch[i] = (bL1[i] - bR1[i] + bL2[i] - bR2[i] + bL3[i] - bR3[i]) * 0.5f;
+    }
+    m_heightSideTransients.Process(m_sScratch.data(), m_sSideTransients.data(), frames);
 
     // --- Feature 5: body of the mid below kLowMidEnvHighHz (LR4 lowpass) ---
     // Its bottom is set later by each wash object's own corner.
@@ -1912,6 +1983,9 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         // here). Layout_514 / Layout_714 are the only layouts with a real
         // physical top-back pair.
 
+        const float heightDuckRelease =
+            std::exp(-1.0f / (kHeightDuckReleaseMs * 0.001f * m_sampleRate));
+
         // --- OBJ_TOP_FRONT_L/R: bands 1+2 residual SIDE (+ bands 2+3 when
         //     no physical top-back exists). Side cancels the per-bin
         //     mask-variation residue (same mask·M subtracted from both L
@@ -1953,14 +2027,32 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
                 if (!hasTopBack) {
                     frontBlend += s[2][i] * 4.0f * sw[2] + s[3][i] * 2.25f * sw[3];
                 }
-                // Not transient-ducked: the heights have no pre-delay and no
-                // diffuser, so a transient from above arrives with the fronts and
-                // reinforces rather than echoes. Ducking them whole made the
-                // ceiling drop out on every beat.
                 return frontBlend;
             };
-            m_sAmbL[i] = blendOf(sideL);
-            m_sAmbR[i] = blendOf(sideR);
+            // The attack of every sound is kept out of the heights. Measured
+            // at the seat with a sweep panned to one side, an up-firing pair
+            // delivers what it is sent twice over and neither time with the
+            // fronts: its boxes are heard directly about 4 ms BEFORE the
+            // fronts, the receiver sending them early for the ceiling path,
+            // and the room returns it again 17-19 ms after. On a sustained
+            // sound neither is noticed; on an attack the first makes the
+            // fronts sound like the repeat and the second is a plain echo.
+            // So the blend is turned down by kHeightDuckDepth from just
+            // before each attack until kHeightDuckReleaseMs after it, and the
+            // heights carry the sustained ambience only. The blend runs
+            // kHeightLookaheadMs behind the detector so the duck is already
+            // down when the attack arrives; that small delay also takes a
+            // little off the boxes' head start.
+            const float hit = std::min(1.0f, std::max(m_sTransients[i], m_sSideTransients[i])
+                                                 * kHeightDuckSens);
+            m_heightDuckEnv = std::max(hit, m_heightDuckEnv * heightDuckRelease);
+            const float duck = 1.0f - kHeightDuckDepth * m_heightDuckEnv;
+            const float inL = blendOf(sideL), inR = blendOf(sideR);
+            m_sAmbL[i] = m_heightLook[0][m_heightLookPos] * duck;
+            m_sAmbR[i] = m_heightLook[1][m_heightLookPos] * duck;
+            m_heightLook[0][m_heightLookPos] = inL;
+            m_heightLook[1][m_heightLookPos] = inR;
+            m_heightLookPos = (m_heightLookPos + 1) % static_cast<int>(m_heightLook[0].size());
         }
         m_spatialDecorr[4].Process(m_sAmbL.data(), m_sHeightL.data(), frames);
         m_spatialDecorr[5].Process(m_sAmbR.data(), m_sHeightR.data(), frames);

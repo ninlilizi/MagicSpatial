@@ -33,6 +33,12 @@ Wherever a centred source rules the mix, and everywhere below 200 Hz, each surro
 
 The height blend is gated by the same per-band correlation weight as the sides and backs; without it, on correlated music the height pair alone carried two thirds of the wash power.
 
+## Height attack duck
+
+An up-firing height pair does not deliver its sound once. Measured at the seat with a sweep panned to one side, its boxes are heard directly about 4 ms before the fronts, because the receiver sends them early so that their ceiling bounce lands on time, and the room returns the same sound again 17 to 19 ms after the fronts. With the heights at a level where the ceiling is audible, those two arrivals sat 7 dB and 3 dB under the fronts; with the heights muted both vanished. On a sustained sound neither is noticed. On an attack the early one makes the fronts sound like the repeat and the late one is a plain echo.
+
+So the heights are not given attacks. Their blend is turned down by 12 dB from just before each transient until about 30 ms after it, and runs 2 ms behind the transient detector so the duck is already down when the attack arrives. What the ceiling carries is the sustained ambience, which has no edge to echo.
+
 ## Low-mid body and transient snap
 
 Because bass and low-mids are mono in nearly every mix, the side signal carries nothing below ~300 Hz. A separate feed of the mid signal below 350 Hz is decorrelated with short delays and low-break allpasses and added in phase to the surrounds and heights, so the envelopment has body rather than presence alone. It has no highpass of its own, so each speaker's own wash corner sets its bottom at full strength, and it joins after the bass redirect so none of its copies reach the sub.
