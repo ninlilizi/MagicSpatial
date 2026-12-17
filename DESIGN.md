@@ -53,6 +53,8 @@ That budget is split band by band as well as in total. A broadband quota is draw
 
 Because the wash is built from the side signal and so carries almost no bass, an unbudgeted upmix tilts the room bright and leaves the sub outgunned; the sub sits outside the budget and holds its level while everything around it is reined in.
 
+The Heights and Rears levels also sit outside it. The budget shares power out as though every speaker delivered it to the seat equally, and an up-firing pair, which reaches the seat by way of the ceiling, does not; how much the bounce costs is for the listener to judge, so the height objects take a level of 0 to +12 dB after the budget has done its sums. The surround objects take 0 to +6 dB in the same place, at 0 by default, since a louder rear wash is readily heard as an echo of the fronts.
+
 ## Multichannel input
 
 5.1/7.1 input is promoted straight to positioned objects with no remixing, apart from bass management, which uses two corners: the front three hand over at LfeCut while the surrounds and heights hand over at the same 120 Hz and 100 Hz the stereo path's wash uses, since those are smaller drivers crossed higher. Each channel's remainder joins the source's own LFE on the bed, so a game's bass from any direction reaches the sub. SubLevel scales that redirected bass but never the source's LFE channel, whose level a film's mixer set deliberately. If spatial output is unavailable, a channel-based upmix is used instead.

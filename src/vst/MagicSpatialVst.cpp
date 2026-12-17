@@ -26,6 +26,8 @@ enum EditorCtrlID {
     ID_LFE_CUT_COMBO      = 1007,
     ID_SUB_LEVEL_COMBO    = 1008,
     ID_BASS_MGMT_COMBO    = 1009,
+    ID_HEIGHTS_COMBO      = 1010,
+    ID_REARS_COMBO        = 1011,
 };
 
 // Master-gain parameter mapping. Normalized 0..1 ↔ -12..+12 dB, 0.5 = unity.
@@ -82,6 +84,12 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             else if (id == ID_BASS_MGMT_COMBO) {
                 // sel: 0 = Plugin, 1 = Receiver
                 plugin->m_paramBassMgmt = (sel == 0) ? 0.0f : 1.0f;
+            }
+            else if (id == ID_HEIGHTS_COMBO) {
+                plugin->m_paramHeights = static_cast<float>(sel) / 4.0f;
+            }
+            else if (id == ID_REARS_COMBO) {
+                plugin->m_paramRears = static_cast<float>(sel) / 4.0f;
             }
         }
         return 0;
@@ -410,6 +418,40 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         SendMessageW(bassCombo, CB_SETCURSEL, ReceiverBassMgmt() ? 1 : 0, 0);
         y += 30;
 
+        // --- Height level combo ---
+        // Extra level on the upmix's height speakers, for pairs that reach
+        // the seat by way of the ceiling and lose level doing it.
+        CreateWindowW(L"STATIC", L"Heights:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
+        HWND heightCombo = CreateWindowW(L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+            ctrlX, y, ctrlW, 140, hwnd,
+            reinterpret_cast<HMENU>(ID_HEIGHTS_COMBO), hInst, nullptr);
+        for (int i = 0; i < kHeightLevelCount; ++i) {
+            wchar_t txt[16];
+            swprintf(txt, 16, L"%+d dB", static_cast<int>(kHeightLevelChoicesDb[i]));
+            SendMessageW(heightCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
+        }
+        SendMessageW(heightCombo, CB_SETCURSEL, HeightLevelIndex(), 0);
+        y += 30;
+
+        // --- Rear level combo ---
+        CreateWindowW(L"STATIC", L"Rears:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
+        HWND rearCombo = CreateWindowW(L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+            ctrlX, y, ctrlW, 140, hwnd,
+            reinterpret_cast<HMENU>(ID_REARS_COMBO), hInst, nullptr);
+        for (int i = 0; i < kRearLevelCount; ++i) {
+            wchar_t txt[16];
+            swprintf(txt, 16, L"%+.1f dB", kRearLevelChoicesDb[i]);
+            SendMessageW(rearCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
+        }
+        SendMessageW(rearCombo, CB_SETCURSEL, RearLevelIndex(), 0);
+        y += 30;
+
         // --- Master Volume (shared-mode output gain) ---
         // Continuous -12..+12 dB trim on everything we emit. Helpful when
         // shared-mode Atmos arrives quieter than stereo. Does NOT touch
@@ -469,6 +511,8 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 4: CopyParamString(buf, "LfeCut"); break;
             case 5: CopyParamString(buf, "SubLevel"); break;
             case 6: CopyParamString(buf, "BassMgmt"); break;
+            case 7: CopyParamString(buf, "Heights"); break;
+            case 8: CopyParamString(buf, "Rears"); break;
             }
         }
         return 0;
@@ -517,6 +561,13 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 6:
                 CopyParamString(buf, ReceiverBassMgmt() ? "Receiver" : "Plugin");
                 break;
+            case 7:
+                std::snprintf(buf, kVstMaxParamStrLen + 1, "%+d dB",
+                              static_cast<int>(HeightLevelDb()));
+                break;
+            case 8:
+                std::snprintf(buf, kVstMaxParamStrLen + 1, "%+.1f dB", RearLevelDb());
+                break;
             }
         }
         return 0;
@@ -557,24 +608,32 @@ void MagicSpatialVst::SetParameter(VstInt32 index, float value) {
     case 6:
         m_paramBassMgmt = value;
         break;
+    case 7:
+        m_paramHeights = value;
+        break;
+    case 8:
+        m_paramRears = value;
+        break;
     }
 }
 
 void MagicSpatialVst::LogRenderState(InputLayout layout) {
-    const int key = (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
+    const long long key = (static_cast<long long>(RearLevelIndex()) << 32)
+                  | (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
                   | ((ReceiverBassMgmt() ? 1 : 0) << 8)
                   | (static_cast<int>(m_paramMode * 4.0f + 0.5f) << 9)
                   | (static_cast<int>(m_paramSpeakers * 100.0f + 0.5f) << 12)
                   | ((m_paramSurroundPos >= 0.5f ? 1 : 0) << 19)
-                  | (static_cast<int>(m_paramMasterGain * 100.0f + 0.5f) << 20);
+                  | (static_cast<int>(m_paramMasterGain * 100.0f + 0.5f) << 20)
+                  | (HeightLevelIndex() << 27);
     if (key != m_loggedParamKey) {
         m_loggedParamKey = key;
         LogMsg("params: Mode=%.2f Speakers=%.2f Surround=%s BassMgmt=%s LfeCut=%d Hz "
-               "SubLevel=%+d dB Volume=%.2f\n",
+               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Volume=%.2f\n",
                m_paramMode, m_paramSpeakers, m_paramSurroundPos >= 0.5f ? "Rear" : "Side",
                ReceiverBassMgmt() ? "Receiver" : "Plugin",
                static_cast<int>(LfeCutoffHz()), static_cast<int>(SubLevelDb()),
-               m_paramMasterGain);
+               static_cast<int>(HeightLevelDb()), RearLevelDb(), m_paramMasterGain);
     }
     const int state = (m_spatialWriter.IsActive() ? 1 : 0) | (static_cast<int>(layout) << 1);
     if (state != m_loggedRenderState) {
@@ -594,6 +653,16 @@ int MagicSpatialVst::SubLevelIndex() const {
     return std::clamp(idx, 0, kSubLevelCount - 1);
 }
 
+int MagicSpatialVst::HeightLevelIndex() const {
+    int idx = static_cast<int>(m_paramHeights * 4.0f + 0.5f);
+    return std::clamp(idx, 0, kHeightLevelCount - 1);
+}
+
+int MagicSpatialVst::RearLevelIndex() const {
+    int idx = static_cast<int>(m_paramRears * 4.0f + 0.5f);
+    return std::clamp(idx, 0, kRearLevelCount - 1);
+}
+
 float MagicSpatialVst::GetParameter(VstInt32 index) {
     switch (index) {
     case 0: return m_paramMode;
@@ -603,6 +672,8 @@ float MagicSpatialVst::GetParameter(VstInt32 index) {
     case 4: return m_paramLfeCut;
     case 5: return m_paramSubLevel;
     case 6: return m_paramBassMgmt;
+    case 7: return m_paramHeights;
+    case 8: return m_paramRears;
     default: return 0.0f;
     }
 }
@@ -1337,7 +1408,13 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // as tinny/scratchy. These factors flatten every band's aggregate spatial
     // gain to ~11.5, so the added wash is tonally neutral and the source's own
     // balance is preserved. (Derived for the 5.1.2 reference layout.)
-    constexpr float kBandBalance[4] = {1.10f, 0.94f, 0.74f, 1.00f};
+    //
+    // Bands 2 and 3 were 0.74 and 1.00 until the height blend was moved up
+    // into the band an up-firing speaker can throw at the ceiling. The extra
+    // the heights now carry there is taken back here, across every object, so
+    // the wash's total power per band is what it was: presence moves from the
+    // rear pair to the ceiling rather than being added to the room.
+    constexpr float kBandBalance[4] = {1.10f, 0.94f, 0.61f, 0.97f};
 
     // Per-band budget: weigh each band's raw side energy against that band's own
     // bypass energy. Measured here BEFORE kBandBalance and the trim so the two
@@ -1580,6 +1657,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // already smoothed over half a second is inaudible.
     float washRawEnergy = 0.0f;
     const float washGain = m_washNormGain;
+    const float heightLevel = HeightLevelLinear();
+    const float rearLevel = RearLevelLinear();
     std::memset(m_sWashLow.data(), 0, frames * sizeof(float));
     std::memset(m_sWashLowHeight.data(), 0, frames * sizeof(float));
     // Energy is taken BEFORE the highpass on purpose. The redirected bass still
@@ -1629,7 +1708,10 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_washHp[idx][0].Process(buf, buf, frames);
             m_washHp[idx][1].Process(buf, buf, frames);
         }
-        for (uint32_t i = 0; i < frames; ++i) buf[i] *= washGain;
+        // The Heights and Rears levels ride on their objects after everything
+        // the budget has measured, so the budget does not take them back.
+        const float outGain = washGain * ((idx >= 4) ? heightLevel : rearLevel);
+        for (uint32_t i = 0; i < frames; ++i) buf[i] *= outGain;
         m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
     };
 
@@ -1649,6 +1731,12 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     const bool hasTopBack = (sl_h == SpeakerLayout::Layout_514 ||
                              sl_h == SpeakerLayout::Layout_714);
 
+    // Band 3 on the sides and backs: every term was about 3 dB higher (3.75,
+    // 3.50 folded, 1.25 on the backs). Summed on one rear pair that left the
+    // pair's treble some 4 dB over its own mids, so any rise in the rear
+    // level was heard first as brightness. Trimmed, the pair's top sits
+    // within about 1 dB of its mids and the level can come up as a whole.
+    //
     // --- OBJ_SIDE_LEFT/RIGHT: full-bandwidth side signal ---
     // Band 1 + band 3 form the spectral character (room warmth + treble
     // shimmer); bands 0 and 2 fill at modest gains so the object carries all
@@ -1662,7 +1750,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             const float tDuck = 1.0f - m_sTransients[i] * 0.5f;
             auto blendOf = [&](float* const* s) {
                 float blend = s[1][i] * 3.50f * ambFactor[1] * sw[1] * tDuck
-                            + s[3][i] * 3.75f * ambFactor[3] * sw[3]
+                            + s[3][i] * 2.65f * ambFactor[3] * sw[3]
                             + s[0][i] * 1.50f * ambFactor[0]
                             + s[2][i] * 1.50f * ambFactor[2];
                 // Top-back fold (only when no physical top-back pair): the rear
@@ -1672,7 +1760,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
                 // remain distinct cues.
                 if (!hasTopBack) {
                     blend += (s[0][i] * 1.50f + s[1][i] * 1.50f
-                            + s[2][i] * 2.50f + s[3][i] * 3.50f) * tDuck;
+                            + s[2][i] * 2.50f + s[3][i] * 2.50f) * tDuck;
                 }
                 return blend;
             };
@@ -1716,7 +1804,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             const float tDuck = 1.0f - m_sTransients[i] * 0.5f;
             auto blendOf = [&](float* const* s) {
                 const float blend = s[2][i] * 5.00f * sw[2] * tDuck
-                                  + s[0][i] * 1.50f + s[1][i] * 1.25f + s[3][i] * 1.25f;
+                                  + s[0][i] * 1.50f + s[1][i] * 1.25f + s[3][i] * 0.90f;
                 return blend;
             };
             m_sAmbL[i] = blendOf(sideL);
@@ -1787,10 +1875,23 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             // in the low-mids, which is heard as the whole image lifting and
             // brightening.
             auto blendOf = [&](float* const* s) {
+                //
+                // Bands 2 and 3 carry the weight. A small driver firing at the
+                // ceiling only throws a beam from about 1 kHz up; below that
+                // it radiates in every direction and is heard from the box.
+                // With the old weights (4.5 and 1.5, plus 2.0 and 1.5 folded)
+                // the pair sat 6 dB under the rear pair at 2-8 kHz and 13 dB
+                // under it above, so the one band that can reach the seat by
+                // way of the ceiling was the band it had least of, and the
+                // heights could be heard only with an ear at the cone. These
+                // put it about 1 dB under the rear pair at 2-8 kHz and 10 dB
+                // under it above. Band 3 was first raised to 6 dB under the
+                // rear pair, and with the Heights level up that read as
+                // bright and tinny, treble without a body beneath it.
                 float frontBlend = s[0][i] * 6.0f + s[1][i] * 6.0f * sw[1]
-                                 + s[2][i] * 4.5f * sw[2] + s[3][i] * 1.5f * sw[3];
+                                 + s[2][i] * 8.0f * sw[2] + s[3][i] * 2.25f * sw[3];
                 if (!hasTopBack) {
-                    frontBlend += s[2][i] * 2.0f * sw[2] + s[3][i] * 1.5f * sw[3];
+                    frontBlend += s[2][i] * 4.0f * sw[2] + s[3][i] * 2.25f * sw[3];
                 }
                 // Not transient-ducked: the heights have no pre-delay and no
                 // diffuser, so a transient from above arrives with the fronts and

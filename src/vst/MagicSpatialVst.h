@@ -43,11 +43,13 @@ enum class SpeakerLayout {
 //   4 - LfeCut:   40 / 65 / 80 / 100 / 120 Hz sub-bass crossover
 //   5 - SubLevel: -12..+6 dB of sub weight around a level match with bypass
 //   6 - BassMgmt: Plugin / Receiver - who owns the speaker crossovers
+//   7 - Heights:  0..+12 dB on the height speakers of the stereo upmix
+//   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 7;
+    static constexpr int kNumParams  = 9;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -84,7 +86,9 @@ private:
     audioMasterCallback m_hostCallback;
 
     // Editor
-    ERect m_editorRect{0, 0, 250, 370};
+    // top, left, bottom, right: 370 wide, and tall enough for every row down
+    // to the volume slider (nine 30-pixel rows from y = 10, then label and slider).
+    ERect m_editorRect{0, 0, 340, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -136,6 +140,33 @@ private:
     float m_paramBassMgmt = 1.0f;  // Receiver
     bool  ReceiverBassMgmt() const { return m_paramBassMgmt >= 0.5f; }
 
+    // Level of the height objects in the stereo upmix, applied after the
+    // energy budget and outside it, as SubLevel is for the sub. The budget
+    // shares power out as if every speaker delivered it to the seat equally,
+    // and a pair that reaches the seat by way of the ceiling does not: the
+    // bounce costs level that only the listener can judge. A source's own
+    // height channels (5.1.2 and up) are never touched. Combo encoding is
+    // sel / 4 over kHeightLevelChoicesDb; decoded at the midpoints.
+    static constexpr int   kHeightLevelCount = 5;
+    static constexpr float kHeightLevelChoicesDb[kHeightLevelCount] =
+        {0.0f, 3.0f, 6.0f, 9.0f, 12.0f};
+    float m_paramHeights = 0.5f;  // +6 dB
+    int   HeightLevelIndex() const;
+    float HeightLevelDb() const { return kHeightLevelChoicesDb[HeightLevelIndex()]; }
+    float HeightLevelLinear() const { return std::pow(10.0f, HeightLevelDb() / 20.0f); }
+
+    // The same for the side and back objects of the stereo upmix. It starts
+    // at 0 dB: a louder rear wash has been heard as an echo of the fronts
+    // before, so this is for the listener to raise, not a new voicing.
+    // Combo encoding is sel / 4 over kRearLevelChoicesDb.
+    static constexpr int   kRearLevelCount = 5;
+    static constexpr float kRearLevelChoicesDb[kRearLevelCount] =
+        {0.0f, 1.5f, 3.0f, 4.5f, 6.0f};
+    float m_paramRears = 0.0f;  // 0 dB
+    int   RearLevelIndex() const;
+    float RearLevelDb() const { return kRearLevelChoicesDb[RearLevelIndex()]; }
+    float RearLevelLinear() const { return std::pow(10.0f, RearLevelDb() / 20.0f); }
+
 
     // Processing state
     UpmixEngine m_engine;
@@ -147,7 +178,7 @@ private:
     // Diagnostics written from the render entry point, on change only: the
     // parameter set this instance is rendering with, and whether it is
     // rendering spatial objects or has fallen back to channel output.
-    int  m_loggedParamKey = -1;
+    long long m_loggedParamKey = -1;
     int  m_loggedRenderState = -1;
     void LogRenderState(InputLayout layout);
 
