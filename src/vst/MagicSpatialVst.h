@@ -186,6 +186,15 @@ private:
     // Spatial decomposition DSP (used when spatial objects are active)
     SpectralSeparator m_spatialSeparator;
     MultibandSplitter m_spatialSplitter;
+    // The side signal reaches the wash by way of the separator's per-band
+    // steering rather than as a plain L - R: within each of the three upper
+    // bands, the frequencies holding ambience are lifted and those holding
+    // panned direct sound are lowered, the band's energy staying where it
+    // was. It is split by its own instance of the same crossovers, so every
+    // band of it lines up with the L/R bands above.
+    MultibandSplitter m_steerSplitter;
+    std::vector<float> m_sSteerSide;
+    std::vector<float> m_sSteerBand[4];
     StereoCorrelationAnalyzer m_spatialCorrelation;
     TransientDetector m_spatialTransients;
     // --- Bass management at LfeCutoffHz(), shared by both spatial paths ---

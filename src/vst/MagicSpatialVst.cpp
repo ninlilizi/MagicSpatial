@@ -959,6 +959,9 @@ void MagicSpatialVst::InitSpatialDsp() {
 
     m_spatialSeparator.Initialize(sr, maxFrames);
     m_spatialSplitter.Initialize(sr, maxFrames);
+    m_steerSplitter.Initialize(sr, maxFrames);
+    m_sSteerSide.resize(maxFrames);
+    for (auto& v : m_sSteerBand) v.resize(maxFrames);
     m_spatialCorrelation.Initialize(sr);
     m_spatialTransients.Initialize(sr);
     m_lfeCutoffApplied = 0.0f;  // forces a coefficient design on the first block
@@ -1192,7 +1195,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // stereo field without touching overlapping neighbour frequencies. All
     // downstream analysis runs on the delayed signals so nothing desyncs.
     m_spatialSeparator.Process(inL, inR, frames,
-                               m_sDelayedL.data(), m_sDelayedR.data(), m_sCenter.data());
+                               m_sDelayedL.data(), m_sDelayedR.data(), m_sCenter.data(),
+                               m_sSteerSide.data());
 
     // Global output normalization: scale all three separator outputs so the
     // total acoustic energy from ~8 active speakers matches the 2-speaker
@@ -1205,6 +1209,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         m_sDelayedL[i] *= kGlobalOutputGain;
         m_sDelayedR[i] *= kGlobalOutputGain;
         m_sCenter[i]   *= kGlobalOutputGain;
+        m_sSteerSide[i] *= kGlobalOutputGain;
     }
 
     const float* L = m_sDelayedL.data();
@@ -1239,9 +1244,15 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     float* bandR[4] = {m_sBandR[0].data(), m_sBandR[1].data(), m_sBandR[2].data(), m_sBandR[3].data()};
     m_spatialSplitter.Process(rL, rR, frames, bandL, bandR);
 
+    // The steered side signal through the same crossovers. With nothing to
+    // steer these are exactly (bandL - bandR) / 2.
+    float* steerBand[4] = {m_sSteerBand[0].data(), m_sSteerBand[1].data(),
+                           m_sSteerBand[2].data(), m_sSteerBand[3].data()};
+    m_steerSplitter.ProcessMono(m_sSteerSide.data(), frames, steerBand);
+
     // Aliases for readability (residual bands)
-    float* bL0 = bandL[0]; float* bL1 = bandL[1]; float* bL2 = bandL[2]; float* bL3 = bandL[3];
-    float* bR0 = bandR[0]; float* bR1 = bandR[1]; float* bR2 = bandR[2]; float* bR3 = bandR[3];
+    float* bL1 = bandL[1]; float* bL2 = bandL[2]; float* bL3 = bandL[3];
+    float* bR1 = bandR[1]; float* bR2 = bandR[2]; float* bR3 = bandR[3];
 
     // --- Per-band correlation ---
     float corr[4];
@@ -1310,7 +1321,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         spatialExtGain = m_smoothSpatialExtGain;
     }
 
-    // --- Per-band sides (residual bands -> already centre-free) ---
+    // --- Per-band sides (steered side signal -> already centre-free) ---
     // All four bands precomputed so each spatial object can carry the full
     // bandwidth (and Dolby's bass management can then route low frequencies
     // to LFE / capable speakers per the user's physical layout).
@@ -1331,9 +1342,10 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     for (int b = 0; b < 4; ++b) {
         const float* bl = bandL[b];
         const float* br = bandR[b];
+        const float* sb = steerBand[b];
         float es = 0.0f, eb = 0.0f;
         for (uint32_t i = 0; i < frames; ++i) {
-            const float sd = (bl[i] - br[i]) * 0.5f;
+            const float sd = sb[i];
             es += sd * sd;
             eb += bl[i] * bl[i] + br[i] * br[i];
         }
@@ -1342,10 +1354,10 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     }
 
     for (uint32_t i = 0; i < frames; ++i) {
-        m_sSide0[i] = (bL0[i] - bR0[i]) * 0.5f * kBandBalance[0] * m_washBandGain[0];
-        m_sSide1[i] = (bL1[i] - bR1[i]) * 0.5f * kBandBalance[1] * m_washBandGain[1];
-        m_sSide2[i] = (bL2[i] - bR2[i]) * 0.5f * kBandBalance[2] * m_washBandGain[2];
-        m_sSide3[i] = (bL3[i] - bR3[i]) * 0.5f * kBandBalance[3] * m_washBandGain[3];
+        m_sSide0[i] = steerBand[0][i] * kBandBalance[0] * m_washBandGain[0];
+        m_sSide1[i] = steerBand[1][i] * kBandBalance[1] * m_washBandGain[1];
+        m_sSide2[i] = steerBand[2][i] * kBandBalance[2] * m_washBandGain[2];
+        m_sSide3[i] = steerBand[3][i] * kBandBalance[3] * m_washBandGain[3];
     }
 
     // --- Feature 3: Per-band ambience factors from spectral variance ---

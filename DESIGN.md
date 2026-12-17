@@ -4,7 +4,7 @@ This document describes how the plugin works internally. For what it is and how 
 
 ## Signal flow (stereo input)
 
-Stereo input first runs through a streaming STFT that extracts the phantom centre per frequency bin (Avendano-Jot style phase/amplitude mask), so vocals are peeled cleanly away from overlapping instruments instead of the whole low-mid band being dragged along. The delay-aligned L/R residual is then split into four frequency bands and analysed for stereo correlation and transients. The results feed 12 spatial objects:
+Stereo input first runs through a streaming STFT that extracts the phantom centre per frequency bin (Avendano-Jot style phase/amplitude mask), so vocals are peeled cleanly away from overlapping instruments instead of the whole low-mid band being dragged along. The same transform steers the side signal in about eighteen bands (see below). The delay-aligned L/R is then split into four frequency bands and analysed for stereo correlation and transients. The results feed 12 spatial objects:
 
 | Object | Content | Position |
 |---|---|---|
@@ -14,6 +14,14 @@ Stereo input first runs through a streaming STFT that extracts the phantom centr
 | Side L/R | Decorrelated band ambient, transient-ducked (transients sensed above 200 Hz, so a kick does not pump the wash), plus low-mid body and transient snap | ±90° (or rear, per SurroundPos) |
 | Back L/R | Presence-band ambient, plus low-mid body and transient snap | ±135° |
 | Top-front / -back L/R | Side-signal band blends, plus low-mid body and transient snap at half weight | Static height bed channels (direct to the height speakers); brightness-steered dynamic objects if the endpoint has no height beds |
+
+## Per-band steering
+
+Every surround and height object is built from the side signal, L - R, and a plain difference cannot tell a reverb tail from a guitar panned half left: both land in it, so panned instruments are smeared around the room along with the ambience. The separator therefore weighs the side signal in about eighteen roughly third-octave bands from 200 Hz upward before the wash is built from it, in the manner of a frequency-domain surround decoder.
+
+The question asked of each band is what its side signal is made of. A panned source puts the same waveform in the mid and the side, so whatever part of the side follows the mid is direct sound and whatever is left over is ambience; coherent antiphase content counts as ambience too, having no place in the front image. Centred content takes no part, being absent from the side signal to begin with. The statistics are kept per FFT bin over about 100 ms and only the verdicts are gathered into bands, because a voice and an instrument sharing a band would otherwise pass for ambience between them, while their individual harmonics seldom share a bin.
+
+A band that is all direct sound is lowered by up to 6 dB against one that is all ambience, and the gains are then rescaled so that the side energy within each of the three upper splitter bands is what it was. Steering therefore decides which frequencies fill the room and never how loudly: the energy budget, the per-band balance and every wash gain see the same levels as before, and when a band's contents are all of one kind the side signal passes through untouched. Below 200 Hz nothing is steered.
 
 ## Surround and height decorrelation
 
