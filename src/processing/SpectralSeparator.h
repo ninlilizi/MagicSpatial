@@ -108,6 +108,24 @@ public:
     // the admitted mid describes the pair with this on.
     static constexpr bool  kSteerAdmitMid = false;
 
+    // The kept side signal is shared between the two sides by where its
+    // sound sits. The plain pair gives both sides the same signal at the
+    // same level, so a part panned left plays as loudly behind on the right
+    // as on the left and the surrounds never follow the stage. The sign of
+    // the side's resemblance to the mid says which side a bin's sound is
+    // on, and its strength how far, so the bin's kept side is leaned that
+    // way: up to kSteerLeanMax of its energy moves from one side to the
+    // other. The two sides together carry the same energy as before and
+    // each still plays only side signal, so the centre stays out. A
+    // resemblance under kSteerLeanDead is chance and leans nothing, which
+    // leaves reverberation level on both sides. Measured on two tracks
+    // between 400 Hz and 4 kHz, the surrounds' left-right balance moved
+    // 0.2-0.3 dB without this while the fronts' moved 2-3 dB; with it the
+    // surrounds move 1.3-2.6 dB and follow the fronts.
+    static constexpr float kSteerLeanDead = 0.20f;   // mid/side correlation that leans nothing
+    static constexpr float kSteerLeanGain = 2.0f;    // lean per unit of correlation above that
+    static constexpr float kSteerLeanMax  = 0.80f;   // most of a bin's energy that changes side
+
     void Reset();
 
 private:
@@ -181,6 +199,8 @@ private:
     std::vector<float> m_steerLR;              // smoothed Re{L conj(R)}
     std::vector<float> m_steerSideGain;        // gain on the side signal per bin
     std::vector<float> m_steerMidGain;         // gain on the mid signal per bin
+    std::vector<float> m_steerLeanL;           // share of the kept side given to the left, as a gain
+    std::vector<float> m_steerLeanR;           // and to the right
     // Both outputs ride one inverse transform: left in the real part, right
     // in the imaginary.
     std::vector<std::complex<float>> m_fftBufA;

@@ -114,6 +114,8 @@ void SpectralSeparator::Initialize(float sampleRate, uint32_t /*maxFrameCount*/)
     m_steerLR.assign(kNumBins, 0.0f);
     m_steerSideGain.assign(kNumBins, 1.0f);
     m_steerMidGain.assign(kNumBins, 0.0f);
+    m_steerLeanL.assign(kNumBins, 1.0f);
+    m_steerLeanR.assign(kNumBins, 1.0f);
     m_steerStartBin = std::min(kNumBins, static_cast<int>(std::ceil(kSteerStartHz / binSpacingHz)));
     m_steerStatsAlpha = std::exp(-hopSeconds / kSteerStatsTau);
     Reset();
@@ -363,6 +365,7 @@ void SpectralSeparator::BuildAmbience() {
 
         // How much of the side follows the mid: its direct share.
         float direct = 0.0f;
+        float lean = 0.0f;
         if (mid > 1e-6f * total && side > 1e-6f * total) {
             const float coherence = std::min(1.0f, cross * cross / (mid * side));
             const float sure = std::clamp((coherence - kSteerSignif) / (1.0f - kSteerSignif),
@@ -370,6 +373,11 @@ void SpectralSeparator::BuildAmbience() {
             float anti = 0.0f;
             if (LR < 0.0f) anti = std::min(1.0f, -LR / (std::sqrt(LL * RR) + kEps));
             direct = coherence * sure * (1.0f - anti);
+            // Which side the bin's sound sits on, and how surely: the
+            // correlation of side with mid, signed by the louder channel.
+            const float rho = std::sqrt(coherence);
+            lean = std::min(kSteerLeanMax, std::max(0.0f, rho - kSteerLeanDead) * kSteerLeanGain)
+                 * (1.0f - anti) * (cross < 0.0f ? -1.0f : 1.0f);
         }
 
         // Side energy that is ambience, and what the bin keeps of its side:
@@ -387,6 +395,8 @@ void SpectralSeparator::BuildAmbience() {
         const float scale = (pair > kEps) ? std::sqrt(kept / pair) : 1.0f;
         m_steerSideGain[k] = scale * ((side > kEps) ? std::sqrt(kept / side) : 1.0f);
         m_steerMidGain[k]  = scale * mask;
+        m_steerLeanL[k] = std::sqrt(1.0f + lean);
+        m_steerLeanR[k] = std::sqrt(1.0f - lean);
     }
 
     // Pass 2: the pair's spectrum, left in the real part of the inverse
@@ -405,8 +415,8 @@ void SpectralSeparator::BuildAmbience() {
             const int into = k - m_steerStartBin + 1;
             const float w = (into > kSteerRampBins) ? 1.0f
                           : static_cast<float>(into) / static_cast<float>(kSteerRampBins + 1);
-            AL = S + ((Ma + Sa) - S) * w;
-            AR = -S + ((Ma - Sa) + S) * w;
+            AL = S + ((Ma + Sa * m_steerLeanL[k]) - S) * w;
+            AR = -S + ((Ma - Sa * m_steerLeanR[k]) + S) * w;
         }
         m_fftBufA[k] = AL + j * AR;
         if (k > 0 && k < kFftSize / 2) {
