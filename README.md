@@ -32,7 +32,7 @@ VSTPlugin: Library "C:\Program Files\EqualizerAPO\VSTPlugins\MagicSpatial.dll"
 | **Speakers** | 2.0 (Headphones), 5.1.2, 5.1.4, 7.1.2, 7.1.4 | 5.1.2 |
 | **SurroundPos** | Side (90°), Rear (135°) - only for 5.1/5.1.2/5.1.4 | Rear |
 | **Volume** | -12 to +12 dB master output trim | 0 dB |
-| **LfeCut** | 40 / 65 / 80 / 100 / 120 Hz sub-bass crossover | 80 Hz |
+| **LfeCut** | 40 / 65 / 80 / 100 / 120 Hz sub-bass crossover | 65 Hz |
 | **SubLevel** | -12 / -9 / -6 / -3 / Match / +3 / +6 dB of sub weight vs bypass | Match |
 | **BassMgmt** | Plugin, Receiver | Receiver |
 

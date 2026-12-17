@@ -112,7 +112,7 @@ private:
     // sel * 0.2 over kLfeCutChoices; decoded at the midpoints.
     static constexpr int   kLfeCutCount = 5;
     static constexpr float kLfeCutChoices[kLfeCutCount] = {40.0f, 65.0f, 80.0f, 100.0f, 120.0f};
-    float m_paramLfeCut = 0.4f;  // 80 Hz
+    float m_paramLfeCut = 0.2f;  // 65 Hz
     int   LfeCutIndex() const;
     float LfeCutoffHz() const { return kLfeCutChoices[LfeCutIndex()]; }
 
