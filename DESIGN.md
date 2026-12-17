@@ -39,6 +39,10 @@ An up-firing height pair does not deliver its sound once. Measured at the seat w
 
 So the heights are not given attacks. Their blend is turned down by 12 dB from just before each transient until about 30 ms after it, and runs 2 ms behind the transient detector so the duck is already down when the attack arrives. What the ceiling carries is the sustained ambience, which has no edge to echo.
 
+The duck reaches its full depth only on a strong transient. Set twice as sensitive, it stayed down most of the time on busy music and took about 6 dB off the heights' average level; at the present setting attacks are suppressed equally and about 3 dB of that returns.
+
+The heights' blend gives the band below 200 Hz a third of the weight of the bands above it. An up-firing driver cannot beam those frequencies to the ceiling, and at equal weight a track with wide bass put 3 dB too much power into the room at 160 Hz and overdrove the height objects.
+
 ## Low-mid body and transient snap
 
 Because bass and low-mids are mono in nearly every mix, the side signal carries nothing below ~300 Hz. A separate feed of the mid signal below 350 Hz is decorrelated with short delays and low-break allpasses and added in phase to the surrounds and heights, so the envelopment has body rather than presence alone. It has no highpass of its own, so each speaker's own wash corner sets its bottom at full strength, and it joins after the bass redirect so none of its copies reach the sub.

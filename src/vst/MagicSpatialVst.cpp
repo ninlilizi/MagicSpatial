@@ -1162,6 +1162,7 @@ void MagicSpatialVst::InitSpatialDsp() {
     m_sResidualL.resize(maxFrames); m_sResidualR.resize(maxFrames);
     m_sWashLow.resize(maxFrames); m_sWashLowHeight.resize(maxFrames);
     m_sSubOut.resize(maxFrames);
+    m_sWashBody.resize(maxFrames);
     {
         m_heightSideTransients.Initialize(sr);
         m_sSideTransients.resize(maxFrames);
@@ -1828,11 +1829,22 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_washHp[idx][0].Process(m_sScratch.data(), m_sScratch.data(), frames);
         }
         const float g = lowMidGain * spatialExtGain * ambFactor[1];
-        for (uint32_t i = 0; i < frames; ++i) buf[i] += m_sScratch[i] * g;
+        float* body = m_sWashBody.data();
+        for (uint32_t i = 0; i < frames; ++i) body[i] = m_sScratch[i] * g;
         m_snapDecorr[idx].Process(m_sSnap.data(), m_sScratch.data(), frames);
+        // The body feed is kept out of reach of the Heights level. Run on the
+        // owner's reference track, the heights were at their loudest from
+        // 126 to 317 Hz, which was this feed doubled by the level, and that
+        // is the one range an up-firing driver cannot throw at the ceiling:
+        // it only comes out of the boxes. It is divided by the level here so
+        // that the multiply at the end leaves it where it was voiced. The
+        // energy is counted with it at that voiced level.
+        const float bodyScale = (idx >= 4) ? 1.0f / heightLevel : 1.0f;
         for (uint32_t i = 0; i < frames; ++i) {
-            buf[i] += m_sScratch[i] * snapGain;
-            washRawEnergy += buf[i] * buf[i];
+            const float snap = m_sScratch[i] * snapGain;
+            const float whole = buf[i] + body[i] + snap;
+            washRawEnergy += whole * whole;
+            buf[i] += body[i] * bodyScale + snap;
         }
         if (!receiverBass) {
             m_washHp[idx][0].Process(buf, buf, frames);
@@ -2022,7 +2034,14 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
                 // under it above. Band 3 was first raised to 6 dB under the
                 // rear pair, and with the Heights level up that read as
                 // bright and tinny, treble without a body beneath it.
-                float frontBlend = s[0][i] * 6.0f + s[1][i] * 6.0f * sw[1]
+                //
+                // Band 0 is held to 3.5. At 6.0, with the Heights level
+                // applied on top, the wash carried about 5 dB more gain below
+                // 200 Hz than in any other band. On a track with wide bass
+                // that put 3 dB too much power into the room at 160 Hz and
+                // drove the height objects past the output soft knee, with
+                // content a small up-firing driver cannot send to the ceiling.
+                float frontBlend = s[0][i] * 3.5f + s[1][i] * 6.0f * sw[1]
                                  + s[2][i] * 8.0f * sw[2] + s[3][i] * 2.25f * sw[3];
                 if (!hasTopBack) {
                     frontBlend += s[2][i] * 4.0f * sw[2] + s[3][i] * 2.25f * sw[3];

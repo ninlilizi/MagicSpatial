@@ -48,7 +48,7 @@ VSTPlugin: Library "C:\Program Files\EqualizerAPO\VSTPlugins\MagicSpatial.dll"
 - **BassMgmt** says who owns the crossovers:
   - **Plugin** - your receiver's speakers are set to Large. The plugin does all the bass management.
   - **Receiver** - your receiver's speakers are set to Small. The receiver does the bass management and LfeCut has no effect. SubLevel steps above Match add an extra sub lift.
-- **Heights** raises the height speakers in the stereo upmix. Up-firing speakers lose level on the way to the ceiling and back, so raise it until the ceiling is audible. A source's own height channels are untouched.
+- **Heights** raises the height speakers in the stereo upmix. Up-firing speakers lose level on the way to the ceiling and back, so raise it until the ceiling is audible. The low-mid body they carry is not raised with the rest, since an up-firer cannot send it to the ceiling. A source's own height channels are untouched.
 - **Rears** raises the surround speakers in the stereo upmix. Too much is heard as an echo of the fronts, so raise it a step at a time.
 - **Monitor** is a listening aid for tracing a fault to the speakers that make it: it silences one group of the stereo upmix, or plays one group alone. Leave it on All.
 

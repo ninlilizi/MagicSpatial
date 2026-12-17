@@ -146,7 +146,8 @@ private:
     // shares power out as if every speaker delivered it to the seat equally,
     // and a pair that reaches the seat by way of the ceiling does not: the
     // bounce costs level that only the listener can judge. A source's own
-    // height channels (5.1.2 and up) are never touched. Combo encoding is
+    // height channels (5.1.2 and up) are never touched. The low-mid body feed
+    // is exempt and stays at its own level: see submitWash. Combo encoding is
     // sel / 4 over kHeightLevelChoicesDb; decoded at the midpoints.
     static constexpr int   kHeightLevelCount = 5;
     static constexpr float kHeightLevelChoicesDb[kHeightLevelCount] =
@@ -468,10 +469,14 @@ private:
     std::vector<float> m_sWashLow;        // surround wash sum awaiting its lowpass
     std::vector<float> m_sWashLowHeight;  // height wash sum awaiting its lowpass
     std::vector<float> m_sSubOut;   // sub feed, held until the wash folds in
+    std::vector<float> m_sWashBody; // one object's body feed, held while its snap is made
 
     // --- Height attack duck (see the top-front blend) ---
     static constexpr float kHeightDuckDepth     = 0.75f;  // 0.75 leaves a quarter: -12 dB
-    static constexpr float kHeightDuckSens      = 2.0f;   // detector reading that gives the full duck is 1 / this
+    // Detector reading that gives the full duck is 1 / this. At 2.0 the duck
+    // was down most of the time on busy music and cost about 6 dB of average
+    // height level; 1.0 suppresses attacks equally and gives back about 3 dB.
+    static constexpr float kHeightDuckSens      = 1.0f;
     static constexpr float kHeightDuckReleaseMs = 30.0f;
     static constexpr float kHeightLookaheadMs   = 2.0f;
     TransientDetector m_heightSideTransients;   // hears the side signal above 200 Hz
