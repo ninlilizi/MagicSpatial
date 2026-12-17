@@ -84,7 +84,10 @@ public:
     //
     // Below kSteerStartHz the outputs are the plain side pair.
     static constexpr float kSteerStartHz  = 200.0f;
-    static constexpr float kSteerFloor    = 0.25f;   // share of direct side signal kept
+    // 0.25 (-12 dB) left the wash so nearly all reverberation that the room
+    // itself sounded reverberant; at 0.40 (-8 dB) enough of the instruments
+    // stays in it to keep it dry.
+    static constexpr float kSteerFloor    = 0.40f;   // share of direct side signal kept
     static constexpr float kSteerSignif   = 0.20f;   // mid/side coherence taken as chance
     static constexpr float kSteerMidKnee  = 0.25f;   // ambient share of the mid below which none is admitted
     static constexpr float kSteerStatsTau = 0.100f;  // seconds, L/R statistics
