@@ -46,11 +46,12 @@ enum class SpeakerLayout {
 //   7 - Heights:  0..+12 dB on the height speakers of the stereo upmix
 //   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
 //   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
+//  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 10;
+    static constexpr int kNumParams  = 11;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -88,8 +89,8 @@ private:
 
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
-    // to the volume slider (ten 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 370, 370};
+    // to the volume slider (eleven 30-pixel rows from y = 10, then label and slider).
+    ERect m_editorRect{0, 0, 400, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -168,6 +169,41 @@ private:
     int   RearLevelIndex() const;
     float RearLevelDb() const { return kRearLevelChoicesDb[RearLevelIndex()]; }
     float RearLevelLinear() const { return std::pow(10.0f, RearLevelDb() / 20.0f); }
+
+    // Clarity: definition for the fronts and centre of the stereo upmix. A
+    // broad band around kClarityHz, where the edge of a note and the
+    // consonants of a voice sit, is lifted on each attack and let go
+    // kClarityReleaseMs after it, so attacks stand out of a dense mix while
+    // sustained tone is left as it was recorded. The choice is the lift at the
+    // peak of a full transient; the lift goes as the square of the transient
+    // reading, so the small readings a dense mix gives all the time lift
+    // next to nothing.
+    //
+    // The lift lands on the very samples that are already the loudest. On a
+    // loudly mastered track, whose peaks sit at full scale, the 4 dB choice
+    // took the fronts to 1.5 and the output stage's soft knee was rounding
+    // them off for half a second in every two and a half minutes. So the
+    // added band is held back, sample by sample, by whatever it takes to keep
+    // the sum under kClarityCeiling, and let back in over
+    // kClarityGuardMs. Only the added part is ever turned down: what the
+    // fronts would have played without Clarity passes untouched. The surrounds and heights are not touched:
+    // an attack made brighter there is an attack made easier to hear as an
+    // echo. Combo encoding is sel / 3 over kClarityChoicesDb.
+    static constexpr int   kClarityCount = 4;
+    static constexpr float kClarityChoicesDb[kClarityCount] = {0.0f, 2.0f, 4.0f, 6.0f};
+    static constexpr float kClarityHz        = 2500.0f;
+    static constexpr float kClarityQ         = 0.7f;
+    static constexpr float kClarityAttackMs  = 1.0f;
+    static constexpr float kClarityCeiling   = 0.9f;
+    static constexpr float kClarityGuardMs   = 5.0f;
+    static constexpr float kClarityReleaseMs = 15.0f;
+    float m_paramClarity = 1.0f / 3.0f;  // Low
+    int   ClarityIndex() const;
+    BiquadFilter m_clarityBand[3];   // left, right, centre
+    std::vector<float> m_sClarityGain, m_sClarityBand;
+    float m_clarityHold = 0.0f, m_clarityEnv = 0.0f;
+    float m_clarityGuard[3] = {1.0f, 1.0f, 1.0f};
+    void ApplyClarity(int which, float* buf, uint32_t frames);
 
     // A listening aid, not a voicing: plays the stereo upmix with one group
     // of speakers silenced, or with one group alone, so a fault heard in the

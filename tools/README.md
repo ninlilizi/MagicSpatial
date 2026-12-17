@@ -38,14 +38,14 @@ It copies `src/`, applies the one edit, builds the bench against the copy and ru
 
 ### Reference figures
 
-Stereo path, defaults (5.1.2, Heights +6 dB, Rears 0 dB, BassMgmt Receiver), as of the commit that added these tools.
+Stereo path, defaults (5.1.2, Heights +6 dB, Rears 0 dB, Clarity Low, BassMgmt Receiver). Figures are relative to the fronts, so they move a little with the Clarity setting.
 
 | Scene figure | Value |
 |---|---|
 | Centred voice: centre / rear L / rear R | -11.8 / -15.7 / -14.3 dB |
-| Lead panned left: rear L / rear R | -6.8 / -13.7 dB |
-| Lead panned left: height L / height R | -11.1 / -18.0 dB |
-| Lead attack in the heights (sustain) | -13.9 dB (-8.0 dB) |
+| Lead panned left: rear L / rear R | -7.0 / -13.9 dB |
+| Lead panned left: height L / height R | -11.3 / -18.2 dB |
+| Lead attack in the heights (sustain) | -14.3 dB (-8.0 dB) |
 
 On two full-length reference tracks, a dense electronic mix with near-mono bass and a rock mix with wide bass:
 

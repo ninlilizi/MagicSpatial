@@ -41,6 +41,21 @@ BiquadCoeffs DesignHighpass(float cutoffHz, float sampleRate) {
     return c;
 }
 
+BiquadCoeffs DesignBandpass(float centreHz, float q, float sampleRate) {
+    const float w0 = 2.0f * static_cast<float>(M_PI) * centreHz / sampleRate;
+    const float alpha = std::sin(w0) / (2.0f * q);
+
+    const float a0 = 1.0f + alpha;
+
+    BiquadCoeffs c;
+    c.b0 = alpha / a0;
+    c.b1 = 0.0f;
+    c.b2 = -alpha / a0;
+    c.a1 = (-2.0f * std::cos(w0)) / a0;
+    c.a2 = (1.0f - alpha) / a0;
+    return c;
+}
+
 void ProcessBiquad(const BiquadCoeffs& c, BiquadState& s,
                    const float* input, float* output, uint32_t count) {
     // Direct Form II Transposed

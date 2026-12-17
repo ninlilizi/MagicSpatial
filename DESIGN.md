@@ -53,6 +53,12 @@ Above 350 Hz the wash is side signal only, lightly diffused and transient-ducked
 
 Side and back objects also receive a light feedback-diffusion tail for a sense of depth. They carry no pre-delay, since on a time-aligned rig any offset from the fronts is heard as the surrounds lagging.
 
+## Clarity
+
+A dense mix played through an upmix can lose the edge of its notes and the consonants of its voices among everything else that is sounding. Clarity is a peaking lift around 2.5 kHz (Q 0.7) on the fronts and the centre, applied only on attacks: its gain follows the square of the transient reading, held and released over 15 ms, and reaches the chosen 2, 4 or 6 dB at the peak of a full transient. Averaged over whole tracks the 2 dB choice raises the fronts 0.3 to 0.6 dB at 2.5 kHz and nothing an octave and a half away. The surrounds and heights are left out, because an attack made brighter there is an attack made easier to hear as an echo.
+
+The lift lands on the samples that are already the loudest. On a loudly mastered track the 4 dB choice took the fronts' peaks from 1.0 to 1.5, well into the output stage's soft knee. The added band is therefore held back, sample by sample, by whatever keeps the sum under 0.9, and let back in over 5 ms. Only the added part is turned down, so the fronts' peak level with Clarity on is what it is with Clarity off, and on a track with no headroom the lift is smaller.
+
 ## Bass management of the wash
 
 The surround and height objects are bass-managed at fixed corners that track those speakers' own crossovers rather than the fronts' LfeCut (120 Hz for the surrounds, 100 Hz for the heights). Each is highpassed there and the summed remainder joins the LFE bed, so energy those smaller drivers could never voice arrives from the sub instead of being spent as excursion and returned as intermodulation harshness. Antiphase side content cancels in that sum, which is faithful - a symmetric pair cancels it at the seat at these wavelengths anyway - and the in-phase low-mid body is kept out of it, since the sub already carries the mid's bass.

@@ -20,6 +20,10 @@ BiquadCoeffs DesignLowpass(float cutoffHz, float sampleRate);
 // Design a 2nd-order Butterworth highpass filter.
 BiquadCoeffs DesignHighpass(float cutoffHz, float sampleRate);
 
+// Design a 2nd-order bandpass filter with unity gain and zero phase at its
+// centre. Added to its own input scaled by k, it makes a peaking lift of 1 + k.
+BiquadCoeffs DesignBandpass(float centreHz, float q, float sampleRate);
+
 // Process a block of samples through the biquad in-place or out-of-place.
 void ProcessBiquad(const BiquadCoeffs& coeffs, BiquadState& state,
                    const float* input, float* output, uint32_t count);

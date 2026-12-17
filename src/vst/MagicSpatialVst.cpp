@@ -29,10 +29,13 @@ enum EditorCtrlID {
     ID_HEIGHTS_COMBO      = 1010,
     ID_REARS_COMBO        = 1011,
     ID_MONITOR_COMBO      = 1012,
+    ID_CLARITY_COMBO      = 1013,
 };
 
 // Monitor choices: the name shown in the editor, the 8-character form a host
 // shows, and which of the four speaker groups each one lets through.
+static const char* const kClarityNames[] = {"Off", "Low", "Medium", "High"};
+
 static constexpr int kMonitorChoices = 9;
 static const char* const kMonitorNames[kMonitorChoices] = {
     "All", "Mute heights", "Mute rears", "Mute centre",
@@ -113,6 +116,9 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             else if (id == ID_MONITOR_COMBO) {
                 plugin->m_paramMonitor = static_cast<float>(sel) / 8.0f;
+            }
+            else if (id == ID_CLARITY_COMBO) {
+                plugin->m_paramClarity = static_cast<float>(sel) / 3.0f;
             }
         }
         return 0;
@@ -475,6 +481,22 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         SendMessageW(rearCombo, CB_SETCURSEL, RearLevelIndex(), 0);
         y += 30;
 
+        // --- Clarity combo ---
+        CreateWindowW(L"STATIC", L"Clarity:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
+        HWND clarityCombo = CreateWindowW(L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+            ctrlX, y, ctrlW, 140, hwnd,
+            reinterpret_cast<HMENU>(ID_CLARITY_COMBO), hInst, nullptr);
+        for (int i = 0; i < kClarityCount; ++i) {
+            wchar_t txt[16];
+            swprintf(txt, 16, L"%hs", kClarityNames[i]);
+            SendMessageW(clarityCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
+        }
+        SendMessageW(clarityCombo, CB_SETCURSEL, ClarityIndex(), 0);
+        y += 30;
+
         // --- Monitor combo ---
         // Listening aid: silence one speaker group of the upmix, or hear one
         // alone. Leave on All for normal use.
@@ -555,6 +577,7 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 7: CopyParamString(buf, "Heights"); break;
             case 8: CopyParamString(buf, "Rears"); break;
             case 9: CopyParamString(buf, "Monitor"); break;
+            case 10: CopyParamString(buf, "Clarity"); break;
             }
         }
         return 0;
@@ -613,6 +636,9 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 9:
                 CopyParamString(buf, kMonitorShort[MonitorIndex()]);
                 break;
+            case 10:
+                CopyParamString(buf, kClarityNames[ClarityIndex()]);
+                break;
             }
         }
         return 0;
@@ -662,12 +688,16 @@ void MagicSpatialVst::SetParameter(VstInt32 index, float value) {
     case 9:
         m_paramMonitor = value;
         break;
+    case 10:
+        m_paramClarity = value;
+        break;
     }
 }
 
 void MagicSpatialVst::LogRenderState(InputLayout layout) {
     const long long key = (static_cast<long long>(RearLevelIndex()) << 32)
                   | (static_cast<long long>(MonitorIndex()) << 36)
+                  | (static_cast<long long>(ClarityIndex()) << 40)
                   | (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
                   | ((ReceiverBassMgmt() ? 1 : 0) << 8)
                   | (static_cast<int>(m_paramMode * 4.0f + 0.5f) << 9)
@@ -678,11 +708,11 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     if (key != m_loggedParamKey) {
         m_loggedParamKey = key;
         LogMsg("params: Mode=%.2f Speakers=%.2f Surround=%s BassMgmt=%s LfeCut=%d Hz "
-               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Monitor=%s Volume=%.2f\n",
+               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s Monitor=%s Volume=%.2f\n",
                m_paramMode, m_paramSpeakers, m_paramSurroundPos >= 0.5f ? "Rear" : "Side",
                ReceiverBassMgmt() ? "Receiver" : "Plugin",
                static_cast<int>(LfeCutoffHz()), static_cast<int>(SubLevelDb()),
-               static_cast<int>(HeightLevelDb()), RearLevelDb(),
+               static_cast<int>(HeightLevelDb()), RearLevelDb(), kClarityNames[ClarityIndex()],
                kMonitorNames[MonitorIndex()], m_paramMasterGain);
     }
     const int state = (m_spatialWriter.IsActive() ? 1 : 0) | (static_cast<int>(layout) << 1);
@@ -714,6 +744,36 @@ int MagicSpatialVst::MonitorIndex() const {
     return std::clamp(idx, 0, kMonitorCount - 1);
 }
 
+int MagicSpatialVst::ClarityIndex() const {
+    int idx = static_cast<int>(m_paramClarity * 3.0f + 0.5f);
+    return std::clamp(idx, 0, kClarityCount - 1);
+}
+
+// Adds the presence band of buf back to it, scaled by the lift already worked
+// out for each sample of this block in m_sClarityGain. The band is a bandpass
+// with unity gain and zero phase at its centre, so the sum is a peaking lift
+// and takes nothing away either side of it.
+void MagicSpatialVst::ApplyClarity(int which, float* buf, uint32_t frames) {
+    m_clarityBand[which].Process(buf, m_sClarityBand.data(), frames);
+    if (ClarityIndex() == 0) return;   // the filters still run, so switching on does not click
+    const float recover = 1.0f - std::exp(-1.0f / (kClarityGuardMs * 0.001f * m_sampleRate));
+    float guard = m_clarityGuard[which];
+    for (uint32_t i = 0; i < frames; ++i) {
+        const float x = buf[i];
+        const float add = m_sClarityBand[i] * m_sClarityGain[i];
+        guard += recover * (1.0f - guard);
+        const float over = std::fabs(x + add * guard) - kClarityCeiling;
+        if (over > 0.0f && std::fabs(add) > 1e-9f) {
+            // The most of the added part that fits under the ceiling, or
+            // none of it where the signal is over the ceiling by itself.
+            const float room = std::max(0.0f, kClarityCeiling - std::fabs(x));
+            guard = std::min(guard, room / std::fabs(add));
+        }
+        buf[i] = x + add * guard;
+    }
+    m_clarityGuard[which] = guard;
+}
+
 int MagicSpatialVst::RearLevelIndex() const {
     int idx = static_cast<int>(m_paramRears * 4.0f + 0.5f);
     return std::clamp(idx, 0, kRearLevelCount - 1);
@@ -731,6 +791,7 @@ float MagicSpatialVst::GetParameter(VstInt32 index) {
     case 7: return m_paramHeights;
     case 8: return m_paramRears;
     case 9: return m_paramMonitor;
+    case 10: return m_paramClarity;
     default: return 0.0f;
     }
 }
@@ -1095,6 +1156,10 @@ void MagicSpatialVst::InitSpatialDsp() {
     for (auto& v : m_sSideR) v.resize(maxFrames);
     m_spatialCorrelation.Initialize(sr);
     m_spatialTransients.Initialize(sr);
+    for (auto& f : m_clarityBand) { f.SetCoeffs(DesignBandpass(kClarityHz, kClarityQ, sr)); f.Reset(); }
+    m_sClarityGain.resize(maxFrames); m_sClarityBand.resize(maxFrames);
+    m_clarityHold = m_clarityEnv = 0.0f;
+    for (float& g : m_clarityGuard) g = 1.0f;
     m_lfeCutoffApplied = 0.0f;  // forces a coefficient design on the first block
     m_mcHpOut.resize(maxFrames);
     m_mcBedSum.resize(maxFrames);
@@ -1750,7 +1815,22 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // fronts. kCenterSend sets how much discrete centre to add.
     constexpr float kCenterSend = 0.6f;
     const MonitorGroups monitor = kMonitorGroups[MonitorIndex()];
+    // Clarity's lift for each sample of this block: the transient reading,
+    // held and let go over kClarityReleaseMs, eased in over kClarityAttackMs
+    // so the gain does not step, and squared.
+    {
+        const float sr = static_cast<float>(m_sampleRate);
+        const float release = std::exp(-1.0f / (kClarityReleaseMs * 0.001f * sr));
+        const float attack  = 1.0f - std::exp(-1.0f / (kClarityAttackMs * 0.001f * sr));
+        const float lift = std::pow(10.0f, kClarityChoicesDb[ClarityIndex()] / 20.0f) - 1.0f;
+        for (uint32_t i = 0; i < frames; ++i) {
+            m_clarityHold = std::max(m_sTransients[i], m_clarityHold * release);
+            m_clarityEnv += attack * (m_clarityHold - m_clarityEnv);
+            m_sClarityGain[i] = lift * m_clarityEnv * m_clarityEnv;
+        }
+    }
     for (uint32_t i = 0; i < frames; ++i) m_sScratch[i] = C[i] * kCenterSend * monitor.centre;
+    ApplyClarity(2, m_sScratch.data(), frames);
     m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_VOCAL, m_sScratch.data(), frames);
 
     // --- OBJ_LEFT / OBJ_RIGHT: full delayed L/R, level-restored ---
@@ -1774,6 +1854,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         for (auto& f : m_frontHp[0]) f.Process(m_sResidualL.data(), m_sResidualL.data(), frames);
         for (auto& f : m_frontHp[1]) f.Process(m_sResidualR.data(), m_sResidualR.data(), frames);
     }
+    ApplyClarity(0, m_sResidualL.data(), frames);
+    ApplyClarity(1, m_sResidualR.data(), frames);
     if (monitor.front == 0.0f) {
         std::memset(m_sResidualL.data(), 0, frames * sizeof(float));
         std::memset(m_sResidualR.data(), 0, frames * sizeof(float));

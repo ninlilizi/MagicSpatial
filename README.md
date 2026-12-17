@@ -37,6 +37,7 @@ VSTPlugin: Library "C:\Program Files\EqualizerAPO\VSTPlugins\MagicSpatial.dll"
 | **BassMgmt** | Plugin, Receiver | Receiver |
 | **Heights** | 0 / +3 / +6 / +9 / +12 dB on the upmix's height speakers | +6 dB |
 | **Rears** | 0 / +1.5 / +3 / +4.5 / +6 dB on the upmix's surround speakers | 0 dB |
+| **Clarity** | Off / Low / Medium / High presence lift on attacks, fronts and centre | Low |
 | **Monitor** | All, Mute heights / rears / centre, Heights / Rears / Centre / Fronts only, Timing test | All |
 
 - **Mode** selects the input path. Auto watches channel activity and picks for you.
@@ -50,6 +51,7 @@ VSTPlugin: Library "C:\Program Files\EqualizerAPO\VSTPlugins\MagicSpatial.dll"
   - **Receiver** - your receiver's speakers are set to Small. The receiver does the bass management and LfeCut has no effect. SubLevel steps above Match add an extra sub lift.
 - **Heights** raises the height speakers in the stereo upmix. Up-firing speakers lose level on the way to the ceiling and back, so raise it until the ceiling is audible. The low-mid body they carry is not raised with the rest, since an up-firer cannot send it to the ceiling. A source's own height channels are untouched.
 - **Rears** raises the surround speakers in the stereo upmix. Too much is heard as an echo of the fronts, so raise it a step at a time.
+- **Clarity** adds definition to the fronts and centre of the stereo upmix by lifting the presence range (around 2.5 kHz) on the attack of each sound, by up to 2, 4 or 6 dB, and leaving sustained tone alone. It never raises the peak level: where a loud track has no room left, the lift gives way.
 - **Monitor** is a listening aid for tracing a fault to the speakers that make it: it silences one group of the stereo upmix, or plays one group alone. Leave it on All.
 
 ## Building
