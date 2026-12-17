@@ -75,7 +75,7 @@ The Heights and Rears levels also sit outside it. The budget shares power out as
 
 LfeCut sets the crossover between the speakers and the LFE bed: the fronts (stereo) or every channel (5.1/7.1) are highpassed here and the complementary lowpass goes to the sub, so every frequency is reproduced exactly once and the acoustic sum is flat. SubLevel then sets the sub's weight, and its readings are honest: bass is mono in nearly every mix, so bypassed, both fronts radiate it coherently and the seat hears their sum. Match reproduces exactly that, and the steps run either side.
 
-The bed is fed at unity. The +10 dB an LFE channel receives in Dolby Digital, DTS and their kin is applied by the decoder, and an ISpatialAudioClient bed takes linear PCM with no decode step, so what the plugin writes is what the sub plays.
+Redirected bass joins the bed 10 dB down, because the receiver plays the bed 10 dB up, as it does the LFE channel of any Dolby stream. This was measured with steady tones on a receiver whose speakers are Small: a 50 Hz tone sent on the bed at unity came out of the sub 12 dB louder than the same tone left in the fronts for the receiver's own crossover to redirect, where 1 dB was expected had there been no lift. A multichannel source's own LFE channel passes to the bed untouched, since it was mixed for that lift.
 
 ## Bass management ownership (BassMgmt)
 

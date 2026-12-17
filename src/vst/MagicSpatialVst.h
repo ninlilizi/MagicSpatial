@@ -287,18 +287,22 @@ private:
     std::vector<float> m_mcBedSum;
     float m_lfeCutoffApplied = 0.0f;
     void ApplyLfeCutoff();
-    // Level at which redirected bass joins the LFE bed. This was 0.316, a 10 dB
-    // cut to leave room for the +10 dB lift an LFE channel receives in Dolby
-    // Digital, DTS and their kin. That lift never arrives here. It belongs to
-    // bitstream formats, where the decoder applies it on the way out; an
-    // ISpatialAudioClient bed takes linear PCM and there is no decode step to
-    // apply any such convention, so what we write is what the sub plays.
+    // Level at which redirected bass joins the LFE bed: 10 dB down, because
+    // the receiver plays the bed 10 dB up, as it does the LFE channel of any
+    // Dolby stream. Measured at the seat with steady tones on a receiver
+    // whose speakers are Small: a 50 Hz tone sent on the bed at unity came
+    // out of the sub 12 dB louder than the same tone left in the fronts for
+    // the receiver's own crossover to redirect, where 1 dB was expected had
+    // there been no lift, and a 160 Hz tone that no bass management touches
+    // held within 1 dB between the two.
     //
-    // The listening bears it out. With the sub carrying everything below the
-    // mains' corner the bass measured flat on the assumption of a lift and yet
-    // sounded a full measure shy, and that same 10 dB deficit accounts for
-    // every report across three rounds of tuning. Unity it is.
-    static constexpr float kBassRedirectGain = 1.0f;
+    // This stood at unity for a while on the reasoning that an
+    // ISpatialAudioClient bed takes linear PCM and has no decode step to
+    // apply the lift, supported by listening done while the plugin's
+    // crossovers were stacked on the receiver's and the bass had holes in it
+    // for that reason. The renderer encodes the bed as the stream's LFE
+    // channel and the receiver treats it as one.
+    static constexpr float kBassRedirectGain = 0.316f;
     // Sub weight above a level match with the effect bypassed. Parity itself is
     // derived, not guessed: see the OBJ_SUBBASS submission. This is the single
     // knob for subwoofer level in the stereo path, and 0 dB means the sub puts

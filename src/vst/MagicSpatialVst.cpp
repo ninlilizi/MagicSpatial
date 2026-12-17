@@ -1713,9 +1713,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // so with the effect bypassed BOTH front speakers radiate it coherently and
     // the seat hears their SUM. m_sFullMid is their AVERAGE and still wears the
     // global trim, so undo both to recover the level the stereo pair delivered.
-    // kBassRedirectGain then sets the bed's send level, and it is unity: the
-    // +10 dB an LFE channel receives in bitstream formats has no decode step
-    // here to apply it, so what we write is what the sub plays. The
+    // kBassRedirectGain then sets the bed's send level, 10 dB down to meet
+    // the +10 dB the receiver gives the bed as an LFE channel. The
     // multichannel path arrives at the same place by summing its channels
     // outright, which is what this now matches: it was averaging where that
     // path sums, and ran 2.9 dB light for it.
