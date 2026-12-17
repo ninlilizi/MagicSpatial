@@ -522,6 +522,29 @@ private:
     TransientDetector m_heightSideTransients;   // hears the side signal above 200 Hz
     std::vector<float> m_sSideTransients;
     std::vector<float> m_heightLook[2];
+
+    // --- Height peak guard ---
+    // The wash is not limited the way a loud master's fronts are, so its
+    // peaks stand far above its level: on such a track the height feeds
+    // reached 1.65 and the output stage's soft knee, which starts at 0.9,
+    // was rounding them off about twice a second. The height pair is instead
+    // turned down for the moment of each such peak. It is delayed by
+    // kHeightGuardLookMs so the gain is already down when the peak arrives
+    // and comes back over kHeightGuardReleaseMs; both sides take the same
+    // gain, so the pair's balance does not move. The delay also takes a
+    // little more off the head start an up-firing pair has on the fronts.
+    // The surrounds are left alone: each of their objects alone stays under
+    // the knee but for a few samples in a track.
+    static constexpr float kHeightGuardCeiling   = 0.9f;
+    static constexpr float kHeightGuardLookMs    = 1.0f;
+    static constexpr float kHeightGuardReleaseMs = 50.0f;
+    struct PeakGuard {
+        std::vector<float> delayL, delayR, need;
+        int   pos = 0;
+        float gain = 1.0f;
+    };
+    PeakGuard m_heightGuard[2];   // top front, top back
+    void GuardHeightPair(int pair, float* left, float* right, uint32_t frames);
     int   m_heightLookPos = 0;
     float m_heightDuckEnv = 0.0f;
 

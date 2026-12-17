@@ -744,6 +744,33 @@ int MagicSpatialVst::MonitorIndex() const {
     return std::clamp(idx, 0, kMonitorCount - 1);
 }
 
+// Holds a finished height pair under the output stage's soft knee. Each
+// sample's wanted gain is the one that would bring the louder side to the
+// ceiling; the gain applied to the delayed pair moves toward the smallest
+// wanted gain among the samples still inside the delay, quickly enough to be
+// there when the peak comes out of it, and returns slowly afterwards.
+void MagicSpatialVst::GuardHeightPair(int pair, float* left, float* right, uint32_t frames) {
+    PeakGuard& g = m_heightGuard[pair];
+    const int look = static_cast<int>(g.need.size());
+    // The master gain is applied after this, ahead of the knee.
+    const float ceiling = kHeightGuardCeiling / std::max(MasterGainLinear(), 1e-3f);
+    const float attack  = 1.0f - std::exp(-4.0f / static_cast<float>(look));
+    const float release = 1.0f - std::exp(-1.0f / (kHeightGuardReleaseMs * 0.001f * m_sampleRate));
+    for (uint32_t i = 0; i < frames; ++i) {
+        const float peak = std::max(std::fabs(left[i]), std::fabs(right[i]));
+        const float outL = g.delayL[g.pos], outR = g.delayR[g.pos];
+        g.delayL[g.pos] = left[i];
+        g.delayR[g.pos] = right[i];
+        g.need[g.pos] = (peak > ceiling) ? ceiling / peak : 1.0f;
+        g.pos = (g.pos + 1) % look;
+        float target = 1.0f;
+        for (int k = 0; k < look; ++k) target = std::min(target, g.need[k]);
+        g.gain += (target < g.gain ? attack : release) * (target - g.gain);
+        left[i]  = outL * g.gain;
+        right[i] = outR * g.gain;
+    }
+}
+
 int MagicSpatialVst::ClarityIndex() const {
     int idx = static_cast<int>(m_paramClarity * 3.0f + 0.5f);
     return std::clamp(idx, 0, kClarityCount - 1);
@@ -1234,6 +1261,14 @@ void MagicSpatialVst::InitSpatialDsp() {
         const int look = std::max(1, static_cast<int>(kHeightLookaheadMs * 0.001f * sr + 0.5f));
         for (auto& ring : m_heightLook) ring.assign(look, 0.0f);
         m_heightLookPos = 0;
+        const int guardLook = std::max(1, static_cast<int>(kHeightGuardLookMs * 0.001f * sr + 0.5f));
+        for (auto& g : m_heightGuard) {
+            g.delayL.assign(guardLook, 0.0f);
+            g.delayR.assign(guardLook, 0.0f);
+            g.need.assign(guardLook, 1.0f);
+            g.pos = 0;
+            g.gain = 1.0f;
+        }
         m_heightDuckEnv = 0.0f;
     }
 
@@ -1890,7 +1925,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
     // scaled by the same height factor as the low-mid feed so the two meet at
     // kLowMidEnvHighHz at matching weight on every object.
     auto submitWash = [&](SpatialObjectWriter::ObjectSlot slot, float* buf, int idx,
-                          float lowMidGain, float snapGain) {
+                          float lowMidGain, float snapGain, bool submit = true) {
         float* low = (idx >= 4) ? m_sWashLowHeight.data() : m_sWashLow.data();
         if (!receiverBass) {
             for (uint32_t i = 0; i < frames; ++i) low[i] += buf[i] * washGain;
@@ -1936,7 +1971,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         const float outGain = washGain * ((idx >= 4) ? heightLevel * monitor.height
                                                      : rearLevel * monitor.rear);
         for (uint32_t i = 0; i < frames; ++i) buf[i] *= outGain;
-        m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
+        if (submit) m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
     };
 
     // ================================================================
@@ -2160,10 +2195,15 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_sHeightL[i] *= spatialExtGain;
             m_sHeightR[i] *= spatialExtGain;
         }
+        // Finished but not yet sent: the pair goes through the peak guard
+        // together, so both sides take the same gain.
         submitWash(SpatialObjectWriter::OBJ_TOP_FRONT_L, m_sHeightL.data(), 4,
-                   kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain);
+                   kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
         submitWash(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data(), 5,
-                   kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain);
+                   kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
+        GuardHeightPair(0, m_sHeightL.data(), m_sHeightR.data(), frames);
+        m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_FRONT_L, m_sHeightL.data(), frames);
+        m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data(), frames);
 
         // --- OBJ_TOP_BACK_L/R: only fed when the layout has a physical
         //     rear-height pair. Otherwise submit silence (its content was
@@ -2188,9 +2228,12 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
                 m_sHeightR[i] *= spatialExtGain;
             }
             submitWash(SpatialObjectWriter::OBJ_TOP_BACK_L, m_sHeightL.data(), 6,
-                       kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain);
+                       kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
             submitWash(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data(), 7,
-                       kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain);
+                       kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
+            GuardHeightPair(1, m_sHeightL.data(), m_sHeightR.data(), frames);
+            m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_BACK_L, m_sHeightL.data(), frames);
+            m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data(), frames);
         } else {
             const float* silence = m_silenceBuffer.data();
             // Defensive: m_silenceBuffer should be sized in effSetBlockSize,

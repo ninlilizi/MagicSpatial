@@ -53,6 +53,12 @@ Above 350 Hz the wash is side signal only, lightly diffused and transient-ducked
 
 Side and back objects also receive a light feedback-diffusion tail for a sense of depth. They carry no pre-delay, since on a time-aligned rig any offset from the fronts is heard as the surrounds lagging.
 
+## Height peak guard
+
+A loud master's fronts have been limited flat by the mastering; the wash made from them has not, so its peaks stand much further above its level (a crest factor of 17 dB against the fronts' 9 on one such track). There the height feeds reached 1.65 and the output stage's soft knee, which starts at 0.9, was rounding them off about twice a second, with an error 40 dB under the heights' own level. The finished height pair is therefore delayed by 1 ms and turned down for the moment of each such peak, the gain already down when the peak arrives and back within 50 ms, the same on both sides so the pair's balance does not move. On that track it costs the heights 0.3 dB of level and leaves nothing for the knee to round; on a track that never reached the knee it does nothing. The 1 ms also takes a little more off the head start an up-firing pair has on the fronts.
+
+The surround speakers are not guarded. Each of their objects alone stays under the knee but for a few samples in a track; a speaker fed by both the side and the back object receives their sum, which is formed downstream of the plugin.
+
 ## Clarity
 
 A dense mix played through an upmix can lose the edge of its notes and the consonants of its voices among everything else that is sounding. Clarity is a peaking lift around 2.5 kHz (Q 0.7) on the fronts and the centre, applied only on attacks: its gain follows the square of the transient reading, held and released over 15 ms, and reaches the chosen 2, 4 or 6 dB at the peak of a full transient. Averaged over whole tracks the 2 dB choice raises the fronts 0.3 to 0.6 dB at 2.5 kHz and nothing an octave and a half away. The surrounds and heights are left out, because an attack made brighter there is an attack made easier to hear as an echo.

@@ -45,7 +45,7 @@ Stereo path, defaults (5.1.2, Heights +6 dB, Rears 0 dB, Clarity Low, BassMgmt R
 | Centred voice: centre / rear L / rear R | -11.8 / -15.7 / -14.3 dB |
 | Lead panned left: rear L / rear R | -7.0 / -13.9 dB |
 | Lead panned left: height L / height R | -11.3 / -18.2 dB |
-| Lead attack in the heights (sustain) | -14.3 dB (-8.0 dB) |
+| Lead attack in the heights (sustain) | -14.9 dB (-8.4 dB) |
 
 On two full-length reference tracks, a dense electronic mix with near-mono bass and a rock mix with wide bass:
 
@@ -56,7 +56,7 @@ On two full-length reference tracks, a dense electronic mix with near-mono bass 
 | Rears / heights against plain stereo | -7.0 / -9.2 dB | -5.0 / -4.9 dB |
 | Left-right movement 400 Hz-4 kHz: fronts / rears | 3.0 / 2.6 dB | 2.0 / 1.3 dB |
 | Agreement of the rears' lean with the fronts' | 0.77 | 0.71 |
-| Time a height feed spends over the soft knee | none | 5-7 ms in 203 s |
+| Time a height feed spends over the soft knee | none | under 1 ms in 203 s |
 
 ## Microphone
 
