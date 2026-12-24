@@ -261,8 +261,8 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         m_blockSize = static_cast<VstInt32>(value);
         m_engineInitialized = false;
         m_spatialDspInitialized = false;
-        // Pre-zero the silence buffer used by ProcessMultichannelObjects to
-        // submit silence to OBJ_* slots that a given input layout doesn't feed.
+        // Pre-zero the silence buffer submitted to OBJ_* slots that the
+        // speaker layout doesn't feed.
         m_silenceBuffer.assign(static_cast<size_t>(m_blockSize), 0.0f);
         return 0;
 
@@ -719,7 +719,8 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     if (state != m_loggedRenderState) {
         m_loggedRenderState = state;
         LogMsg("render: layout=%d spatial=%s\n", static_cast<int>(layout),
-               m_spatialWriter.IsActive() ? "active (objects)" : "INACTIVE (channel fallback)");
+               !m_spatialWriter.IsActive() ? "INACTIVE (channel fallback)"
+               : layout == InputLayout::Stereo ? "active (objects)" : "active (channel bed)");
     }
 }
 
@@ -976,7 +977,7 @@ void MagicSpatialVst::ProcessReplacing(float** inputs, float** outputs, VstInt32
     // In Auto mode, apply hysteresis: the committed layout only changes after
     // the raw detection has consistently reported a new value for N blocks.
     // This absorbs transient silences and prevents rapid ping-pong between
-    // the stereo DSP path and the multichannel object path, which would
+    // the stereo DSP path and the multichannel bed path, which would
     // otherwise cause DSP-state discontinuities audible as crackling.
     InputLayout targetLayout;
     if (m_paramMode < 0.125f) {
@@ -1027,12 +1028,12 @@ void MagicSpatialVst::ProcessReplacing(float** inputs, float** outputs, VstInt32
 
     // --- Spatial-object mode dispatch ---
     //
-    // Two object-based paths exist. The stereo path runs heavy DSP (spectral
-    // separator + multiband + decorrelation) and is gated independently so it
+    // The stereo path runs heavy DSP (spectral separator + multiband +
+    // decorrelation), writes spatial objects and is gated independently so it
     // can also fall back to channel output during writer warmup. The
-    // multichannel path is a zero-DSP channel→object promotion that only
-    // engages when the writer is active; otherwise it falls through to the
-    // existing m_engine channel path below.
+    // multichannel path writes no objects: it hands the source's channels to
+    // the endpoint's channel bed. It engages when the writer is active;
+    // otherwise it falls through to the existing m_engine channel path below.
 
     // 1) Stereo input → spatial DSP path (always enters in Auto/Stereo mode;
     //    has its own internal channel-output fallback for writer warmup).
@@ -1052,19 +1053,17 @@ void MagicSpatialVst::ProcessReplacing(float** inputs, float** outputs, VstInt32
         return;
     }
 
-    // 2) Multichannel input → object-promotion path (only when writer ready).
-    //    Each channel becomes a positioned Atmos object at its ITU reference
-    //    position. Zero added latency, no remixing beyond bass management —
-    //    the Dolby renderer handles physical-speaker mapping. Falls through
+    // 2) Multichannel input → channel-bed path (only when writer ready).
+    //    Each channel leaves on its own output, as it would with the plugin
+    //    absent. Zero added latency, no remixing beyond bass management —
+    //    the renderer folds the bed onto the physical speakers. Falls through
     //    to m_engine if the writer is inactive.
     if ((targetLayout == InputLayout::Surround51 ||
          targetLayout == InputLayout::Surround71 ||
          targetLayout == InputLayout::Passthrough) &&
         m_spatialWriter.IsActive()) {
-        ProcessMultichannelObjects(inputs, outputs, sampleFrames, targetLayout);
-        for (int ch = 0; ch < kAtmosChannelCount; ++ch) {
-            std::memset(outputs[ch], 0, sampleFrames * sizeof(float));
-        }
+        ProcessMultichannelBed(inputs, outputs, sampleFrames, targetLayout);
+        ApplyMasterGainToOutputs(outputs, sampleFrames);
         return;
     }
 
@@ -1393,9 +1392,9 @@ void MagicSpatialVst::ApplyLfeCutoff() {
     for (auto& pair : m_frontHp) for (auto& f : pair) f.SetCoeffs(hp);
 
     // The multichannel path crosses its channels at three corners, not one. In
-    // every layout the plugin accepts, slots 0-2 are the front three, slot 3 is
-    // the source's own LFE (never filtered - it is read straight into the bed),
-    // slots 4-7 are surrounds and slots 8-11 are heights. Those are the smaller
+    // every layout the plugin accepts, channels 0-2 are the front three, channel 3
+    // is the source's own LFE (never filtered - it is read straight into the bed),
+    // channels 4-7 are surrounds and channels 8-11 are heights. Those are the smaller
     // drivers, crossed higher, so they hand over at kWashCutHz and kHeightCutHz
     // and the remainder joins the bed, exactly as the stereo path's wash
     // objects do. Left at LfeCut they would spend excursion on notes they
@@ -1453,7 +1452,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
 
     // Apply user's surround-position override (Side vs Rear). Cheap (2
     // SetObjectPosition calls when the override is active, zero calls when
-    // not) and ensures consistency with the multichannel path.
+    // not).
     ApplySurroundPositionOverride();
 
     if (MonitorIndex() == kMonitorTimingTest) {
@@ -2315,146 +2314,83 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
 }
 
 // ============================================================================
-// Multichannel-to-Object promotion path — bass management only, zero latency.
+// Multichannel path - the source's channels leave on the endpoint's channel bed.
 //
-// For 5.1, 7.1, and 7.1.4 (Passthrough) input, each channel is promoted 1:1
-// to a positioned Atmos object at its ITU reference position. The Dolby
-// renderer then handles mapping onto whatever physical speakers exist.
+// For 5.1, 7.1 and 7.1.4 (Passthrough) input each channel goes out on the
+// output of the same index, which is where it would have gone had the plugin
+// not been loaded. The renderer therefore receives the very bed Windows would
+// have handed it and folds it onto the physical speakers by its own rules. A
+// bed channel is a speaker feed: nothing pans it, so a game's or film's
+// directional cues arrive as they were mixed. The spatial objects fall silent
+// meanwhile, since the writer plays silence for any object not submitted to.
 //
-// No spectral separation, no delay, no remixing. Genuine multichannel content
-// (games, films) keeps its directional cues intact. The one thing added is
-// bass management: each channel is highpassed to its object and the remainder
-// is summed into the LFE bed beside the source's own LFE, so bass from every
-// direction reaches the sub regardless of what the renderer's bass management
-// does with object feeds. The fronts hand over at LfeCut and the surrounds and
-// heights at the higher kWashCutHz, since those are smaller drivers crossed
-// higher. Any stereo content that Windows mixed
-// into the front pair stays in OBJ_LEFT/OBJ_RIGHT — the tradeoff:
-// stereo apps lose spatial enhancement when a multichannel source is active,
-// but multichannel fidelity is preserved.
+// No spectral separation, no delay, no remixing. The one thing added is bass
+// management, and only when the plugin owns the crossovers (BassMgmt =
+// Plugin): each channel is highpassed and the remainder is summed into the
+// LFE channel beside the source's own LFE, so bass from every direction
+// reaches the sub. The fronts hand over at LfeCut and the surrounds and
+// heights at the higher kWashCutHz and kHeightCutHz, since those are smaller
+// drivers crossed higher. With BassMgmt = Receiver the outputs are the inputs,
+// sample for sample.
+//
+// Any stereo content that Windows mixed into the front pair stays there - the
+// tradeoff: stereo apps lose spatial enhancement while a multichannel source
+// is active, but multichannel fidelity is preserved.
 // ============================================================================
-void MagicSpatialVst::ProcessMultichannelObjects(float** inputs, float** outputs,
-                                                  VstInt32 sampleFrames, InputLayout layout) {
-    uint32_t frames = static_cast<uint32_t>(sampleFrames);
+void MagicSpatialVst::ProcessMultichannelBed(float** inputs, float** outputs,
+                                             VstInt32 sampleFrames, InputLayout layout) {
+    const uint32_t frames = static_cast<uint32_t>(sampleFrames);
+    const size_t bytes = static_cast<size_t>(frames) * sizeof(float);
 
-    // Lazy-grow the silence buffer in case effSetBlockSize was never called
-    // (host bug) or this block is unexpectedly larger than the negotiated size.
-    if (m_silenceBuffer.size() < frames) {
-        m_silenceBuffer.assign(frames, 0.0f);
-    }
-    const float* silence = m_silenceBuffer.data();
-
-    // Wipe dynamic positions left over from the stereo path, then re-apply
-    // the user-configured surround override (Side vs Rear).
-    m_spatialWriter.ResetObjectPositionsToReference();
-    ApplySurroundPositionOverride();
-
-    // --- Submit each input channel to its Atmos object slot, bass-managed ---
-    InitSpatialDsp();
-    ApplyLfeCutoff();
-    std::memset(m_mcBedSum.data(), 0, frames * sizeof(float));
-    const float* lfeInput = silence;
-    const bool receiverBass = ReceiverBassMgmt();
-    bool fed[SpatialObjectWriter::OBJ_COUNT] = { false };
-    auto submit = [&](SpatialObjectWriter::ObjectSlot slot, int ch) {
-        if (slot == SpatialObjectWriter::OBJ_SUBBASS) {
-            lfeInput = inputs[ch];   // joined with the redirected bass below
-            return;
-        }
-        if (receiverBass) {
-            // Full range to the object; the receiver crosses it over and the
-            // bed carries the source's own LFE alone.
-            m_spatialWriter.SubmitObjectAudio(slot, inputs[ch], frames);
-            fed[slot] = true;
-            return;
-        }
-        m_mcHp[ch][0].Process(inputs[ch], m_mcHpOut.data(), frames);
-        m_mcHp[ch][1].Process(m_mcHpOut.data(), m_mcHpOut.data(), frames);
-        m_spatialWriter.SubmitObjectAudio(slot, m_mcHpOut.data(), frames);
-        fed[slot] = true;
-        m_mcLp[ch][0].Process(inputs[ch], m_sScratch.data(), frames);
-        m_mcLp[ch][1].Process(m_sScratch.data(), m_sScratch.data(), frames);
-        for (uint32_t i = 0; i < frames; ++i) m_mcBedSum[i] += m_sScratch[i];
-    };
-
-    int inputChannelCount = 0;
+    // Every layout the plugin accepts keeps the front three in channels 0-2
+    // and the LFE in channel 3; only the count differs.
+    int channelCount = 0;
     switch (layout) {
-        case InputLayout::Surround51:
-            // 6 channels: [0]FL [1]FR [2]C [3]LFE [4]SL [5]SR
-            inputChannelCount = 6;
-            submit(SpatialObjectWriter::OBJ_LEFT,       0);
-            submit(SpatialObjectWriter::OBJ_RIGHT,      1);
-            submit(SpatialObjectWriter::OBJ_VOCAL,      2);
-            submit(SpatialObjectWriter::OBJ_SUBBASS,    3);
-            submit(SpatialObjectWriter::OBJ_SIDE_LEFT,  4);
-            submit(SpatialObjectWriter::OBJ_SIDE_RIGHT, 5);
-            break;
-
-        case InputLayout::Surround71:
-            // 8 channels: [0]FL [1]FR [2]C [3]LFE [4]BL [5]BR [6]SL [7]SR
-            inputChannelCount = 8;
-            submit(SpatialObjectWriter::OBJ_LEFT,       0);
-            submit(SpatialObjectWriter::OBJ_RIGHT,      1);
-            submit(SpatialObjectWriter::OBJ_VOCAL,      2);
-            submit(SpatialObjectWriter::OBJ_SUBBASS,    3);
-            submit(SpatialObjectWriter::OBJ_BACK_LEFT,  4);
-            submit(SpatialObjectWriter::OBJ_BACK_RIGHT, 5);
-            submit(SpatialObjectWriter::OBJ_SIDE_LEFT,  6);
-            submit(SpatialObjectWriter::OBJ_SIDE_RIGHT, 7);
-            break;
-
-        case InputLayout::Passthrough:
-            // 12 channels in AtmosChannel order:
-            // [0]FL [1]FR [2]C [3]LFE [4]SL [5]SR [6]BL [7]BR [8]TFL [9]TFR [10]TBL [11]TBR
-            inputChannelCount = 12;
-            submit(SpatialObjectWriter::OBJ_LEFT,        0);
-            submit(SpatialObjectWriter::OBJ_RIGHT,       1);
-            submit(SpatialObjectWriter::OBJ_VOCAL,       2);
-            submit(SpatialObjectWriter::OBJ_SUBBASS,     3);
-            submit(SpatialObjectWriter::OBJ_SIDE_LEFT,   4);
-            submit(SpatialObjectWriter::OBJ_SIDE_RIGHT,  5);
-            submit(SpatialObjectWriter::OBJ_BACK_LEFT,   6);
-            submit(SpatialObjectWriter::OBJ_BACK_RIGHT,  7);
-            submit(SpatialObjectWriter::OBJ_TOP_FRONT_L, 8);
-            submit(SpatialObjectWriter::OBJ_TOP_FRONT_R, 9);
-            submit(SpatialObjectWriter::OBJ_TOP_BACK_L,  10);
-            submit(SpatialObjectWriter::OBJ_TOP_BACK_R,  11);
-            break;
-
-        default:
-            return;
+        case InputLayout::Surround51:  channelCount = 6;  break;
+        case InputLayout::Surround71:  channelCount = 8;  break;
+        case InputLayout::Passthrough: channelCount = 12; break;
+        default: break;
     }
 
-    // LFE bed = the source's own LFE plus every channel's redirected bass.
-    // SubLevel scales the redirected part and ONLY the redirected part. That
-    // bass is ours, moved by our own bass management, so it follows the knob
-    // the way the stereo path's sub does. The source's LFE channel is not ours:
-    // a film's mixer put that level there deliberately, and a taste control has
-    // no business overruling it.
-    {
-        const float redirect = (m_spatialWriter.IsLfeBed() ? kBassRedirectGain : 1.0f)
-                             * SubLevelLinear();
+    // Put back whatever the stereo path steered, so it starts from the
+    // reference positions when it next runs.
+    m_spatialWriter.ResetObjectPositionsToReference();
+
+    if (ReceiverBassMgmt()) {
+        // The receiver crosses its own speakers over: hand the bed on untouched.
+        for (int ch = 0; ch < channelCount; ++ch) {
+            if (outputs[ch] != inputs[ch]) std::memcpy(outputs[ch], inputs[ch], bytes);
+        }
+    } else {
+        InitSpatialDsp();
+        ApplyLfeCutoff();
+        std::memset(m_mcBedSum.data(), 0, bytes);
+        for (int ch = 0; ch < channelCount; ++ch) {
+            if (ch == CH_LFE) continue;   // joined with the redirected bass below
+            // Lowpass first: the output may be the input buffer itself.
+            m_mcLp[ch][0].Process(inputs[ch], m_sScratch.data(), frames);
+            m_mcLp[ch][1].Process(m_sScratch.data(), m_sScratch.data(), frames);
+            for (uint32_t i = 0; i < frames; ++i) m_mcBedSum[i] += m_sScratch[i];
+            m_mcHp[ch][0].Process(inputs[ch], m_mcHpOut.data(), frames);
+            m_mcHp[ch][1].Process(m_mcHpOut.data(), outputs[ch], frames);
+        }
+
+        // LFE = the source's own LFE plus every channel's redirected bass.
+        // SubLevel scales the redirected part and ONLY the redirected part. That
+        // bass is ours, moved by our own bass management, so it follows the knob
+        // the way the stereo path's sub does. The source's LFE channel is not ours:
+        // a film's mixer put that level there deliberately, and a taste control has
+        // no business overruling it.
+        const float redirect = kBassRedirectGain * SubLevelLinear();
+        const float* lfeIn = inputs[CH_LFE];
+        float* lfeOut = outputs[CH_LFE];
         for (uint32_t i = 0; i < frames; ++i) {
-            m_sScratch[i] = lfeInput[i] + m_mcBedSum[i] * redirect;
-        }
-        m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_SUBBASS, m_sScratch.data(), frames);
-        fed[SpatialObjectWriter::OBJ_SUBBASS] = true;
-    }
-
-    // Silence for unfed slots.
-    for (int i = 0; i < SpatialObjectWriter::OBJ_COUNT; ++i) {
-        if (!fed[i]) {
-            m_spatialWriter.SubmitObjectAudio(static_cast<SpatialObjectWriter::ObjectSlot>(i),
-                                              silence, frames);
+            lfeOut[i] = lfeIn[i] + m_mcBedSum[i] * redirect;
         }
     }
 
-    // 1:1 channel-passthrough fallback (raw inputs — no delay since no DSP).
-    for (int ch = 0; ch < inputChannelCount && ch < kAtmosChannelCount; ++ch) {
-        std::memcpy(outputs[ch], inputs[ch], sampleFrames * sizeof(float));
-    }
-    for (int ch = inputChannelCount; ch < kAtmosChannelCount; ++ch) {
-        std::memset(outputs[ch], 0, sampleFrames * sizeof(float));
+    for (int ch = channelCount; ch < kAtmosChannelCount; ++ch) {
+        std::memset(outputs[ch], 0, bytes);
     }
 }
 

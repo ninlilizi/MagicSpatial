@@ -302,15 +302,15 @@ private:
     // --- Bass management at LfeCutoffHz(), shared by both spatial paths ---
     // LR4 lowpass/highpass pairs, complementary so the acoustic sum is flat.
     // Stereo path: OBJ_SUBBASS carries the lowpassed mid, the fronts are
-    // highpassed. Multichannel path: every non-LFE channel is highpassed to
-    // its object and its lowpassed remainder is summed into the LFE bed, so a
+    // highpassed. Multichannel path: every non-LFE channel is highpassed on
+    // its way out and its lowpassed remainder is summed into the LFE channel, so a
     // game's rear or height bass reaches the sub even where the renderer's
     // own bass management does not. Each pair is complementary, so every
     // frequency is reproduced exactly once and the acoustic sum is flat.
     //
     // The multichannel path uses TWO corners. Its front three hand over at
     // LfeCutoffHz() like the stereo fronts, while its surrounds and heights -
-    // slots 4 and up in every layout accepted - hand over at the higher
+    // channels 4 and up in every layout accepted - hand over at the higher
     // kWashCutHz, because those are smaller drivers crossed higher and the
     // octave between is excursion they spend without making sound. All
     // coefficients are re-designed on the audio thread when the selector moves;
@@ -610,21 +610,22 @@ private:
     // override OBJ_SIDE_LEFT/RIGHT positions to the back-surround coordinates
     // (±0.707, 0, 0.707). This causes the Dolby renderer to map "side" content
     // onto the user's physically rear-placed surround speakers. Cheap (2
-    // SetObjectPosition calls); safe to call every audio block.
+    // SetObjectPosition calls); safe to call every audio block. Stereo upmix
+    // only: a multichannel source travels on the channel bed, not as objects.
     void ApplySurroundPositionOverride();
 
-    // Multichannel-to-object promotion path. For 5.1/7.1/Passthrough input,
-    // each channel is promoted to a positioned Atmos object at its ITU
-    // reference position with zero added latency; the only processing is
-    // the bass management above. The Dolby renderer then maps those objects
-    // to whatever physical speakers exist. Used only when
-    // m_spatialWriter.IsActive().
-    void ProcessMultichannelObjects(float** inputs, float** outputs,
-                                    VstInt32 sampleFrames, InputLayout layout);
+    // Multichannel path. For 5.1/7.1/Passthrough input each channel leaves
+    // on the output of the same index, so the renderer receives the channel
+    // bed it would have had without the plugin, with zero added latency; the
+    // only processing is the bass management above, and none at all when the
+    // receiver owns the crossovers. The spatial objects stay silent. Used
+    // only when m_spatialWriter.IsActive().
+    void ProcessMultichannelBed(float** inputs, float** outputs,
+                                VstInt32 sampleFrames, InputLayout layout);
 
     // Pre-zeroed buffer reused as the "silence" source for OBJ_* slots that
-    // a given multichannel layout does not feed. Sized in dispatch
-    // when block size is known.
+    // the speaker layout does not feed. Sized in dispatch when block size
+    // is known.
     std::vector<float> m_silenceBuffer;
 };
 

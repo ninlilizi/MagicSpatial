@@ -280,7 +280,7 @@ void SpatialObjectWriter::SetObjectPosition(ObjectSlot slot, float x, float y, f
 
 void SpatialObjectWriter::ResetObjectPositionsToReference() {
     // Walk the canonical default-position table and write each one. Used by
-    // paths (e.g. ProcessMultichannelObjects) that want to wipe out any
+    // paths (e.g. ProcessMultichannelBed) that want to wipe out any
     // dynamic positioning a previous path (e.g. ProcessSpatialObjects)
     // applied to OBJ_VOCAL/OBJ_LEFT/RIGHT/OBJ_TOP_*.
     for (int i = 0; i < OBJ_COUNT; ++i) {

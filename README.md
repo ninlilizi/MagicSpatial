@@ -1,6 +1,6 @@
 # MagicSpatial
 
-An [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) plugin that turns stereo audio into Dolby Atmos spatial objects. Stereo is upmixed into a 12-object 7.1.4 bed rendered through `ISpatialAudioClient`; 5.1/7.1 sources are promoted to positioned objects at their reference locations.
+An [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) plugin that turns stereo audio into Dolby Atmos spatial objects. Stereo is upmixed into a 12-object 7.1.4 bed rendered through `ISpatialAudioClient`; 5.1/7.1 sources are left on the endpoint's own channel bed, as they would be without the plugin.
 
 Vocals go to the centre, the left/right pair stays up front, and the ambience is spread as a diffuse wash across the surrounds and heights. The upmix puts no more power into the room than plain stereo would, and bass is routed to the sub so small speakers never strain.
 
@@ -42,7 +42,7 @@ VSTPlugin: Library "C:\Program Files\EqualizerAPO\VSTPlugins\MagicSpatial.dll"
 
 - **Mode** selects the input path. Auto watches channel activity and picks for you.
 - **Speakers** is only used by the channel-based fallback when spatial audio is unavailable.
-- **SurroundPos** places the side objects at 90° or 135° on 5.1-style layouts.
+- **SurroundPos** places the stereo upmix's side objects at 90° or 135° on 5.1-style layouts. A 5.1/7.1 source is not affected.
 - **Volume** trims everything the plugin emits. Useful when shared-mode Atmos arrives quieter than stereo. Exclusive-mode and bitstream streams bypass all APOs and are untouched.
 - **LfeCut** is the crossover between the speakers and the sub. Set it to your front speakers' low-frequency limit.
 - **SubLevel** sets the sub's weight. Match gives the same bass you would hear from plain stereo; the steps run either side.
