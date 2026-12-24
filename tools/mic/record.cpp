@@ -1,22 +1,26 @@
-// record.exe <seconds> <out.wav> [play|bass|tone] : records the default Windows recording device to a mono float
+// record.exe <seconds> <out.wav> [play|bass|tone|sweep] : records the default Windows recording device to a mono float
 // WAV. With a third argument it also plays a test signal on the default playback device, so nothing else is needed
 // to make the sound:
 //   play  stereo test sweeps in 400 ms slots: centred, left, right, antiphase, then four silent. Record 24 s.
 //   bass  steady centred tones at 30, 40, 50, 80 and 160 Hz, 4 s each, after 3 s of quiet. Record 25 s.
 //   tone  6 s of quiet, then 20 s each of centred, wide and mixed pink noise; the same noise every run. Record 71 s.
+//   sweep 3 s of quiet, a marker chirp, then a 24 s sweep from 12 to 700 Hz, centred, for bassresp.exe. Record 31 s.
+//         sweepl and sweepr play it on the left or the right channel alone.
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include "basssweep.h"
 static const GUID kFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 int main(int argc, char **argv) {
     if (argc < 3) {
-        printf("usage: record <seconds> <out.wav> [play|bass|tone]\n");
+        printf("usage: record <seconds> <out.wav> [play|bass|tone|sweep|sweepl|sweepr]\n");
         return 2;
     }
     const bool play = argc > 3;
@@ -24,6 +28,8 @@ int main(int argc, char **argv) {
     const bool bass =
         play && strcmp(argv[3], "bass") ==
                     0; // steady centred tones at 30, 40, 50, 80 and 160 Hz, 4 s each, after 3 s of quiet. Record 25 s.
+    const bool sweep = play && strncmp(argv[3], "sweep", 5) == 0;
+    const char sweepSide = sweep ? argv[3][5] : 0; // 0 both, 'l' or 'r'
     const double seconds = atof(argv[1]);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IMMDeviceEnumerator *en = nullptr;
@@ -51,6 +57,27 @@ int main(int argc, char **argv) {
     if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void **)&ac))) {
         printf("activate failed\n");
         return 1;
+    }
+    // Ask for the unprocessed signal, so that the driver's noise suppression, gating and automatic gain stay out
+    // of the measurement. Devices that cannot provide it refuse, and the recording goes on as before.
+    IAudioClient2 *ac2 = nullptr;
+    if (SUCCEEDED(ac->QueryInterface(__uuidof(IAudioClient2), (void **)&ac2))) {
+        AudioClientProperties props = {};
+        props.cbSize = sizeof props;
+        props.eCategory = AudioCategory_Other;
+        props.Options = AUDCLNT_STREAMOPTIONS_RAW;
+        printf("unprocessed capture: %s\n", SUCCEEDED(ac2->SetClientProperties(&props)) ? "yes" : "not offered");
+        ac2->Release();
+    }
+    IAudioEndpointVolume *ev = nullptr;
+    if (SUCCEEDED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void **)&ev))) {
+        float db = 0, lo = 0, hi = 0, step = 0;
+        BOOL muted = FALSE;
+        ev->GetMasterVolumeLevel(&db);
+        ev->GetVolumeRange(&lo, &hi, &step);
+        ev->GetMute(&muted);
+        printf("recording level: %+.1f dB in a range of %+.1f to %+.1f dB%s\n", db, lo, hi, muted ? ", MUTED" : "");
+        ev->Release();
     }
     WAVEFORMATEX *wf = nullptr;
     ac->GetMixFormat(&wf);
@@ -85,7 +112,7 @@ int main(int argc, char **argv) {
             PROPVARIANT v;
             PropVariantInit(&v);
             if (SUCCEEDED(p2->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR)
-                printf("playing %s on: %ls\n", tone ? "tone-test noise" : "test sweeps", v.pwszVal);
+                printf("playing %s on: %ls\n", tone ? "tone-test noise" : sweep ? "the bass sweep" : "test sweeps", v.pwszVal);
             PropVariantClear(&v);
             p2->Release();
         }
@@ -141,7 +168,12 @@ int main(int argc, char **argv) {
         for (UINT32 i = 0; i < n; ++i, ++rpos) {
             double l = 0, r = 0;
             long long pos = rpos - R; // one second of lead-in
-            if (bass) {
+            if (sweep) {
+                const double t = (double)rpos / R - basssweep::kQuiet;
+                const double v = basssweep::marker(t) + basssweep::kLevel * basssweep::sweep(t - basssweep::kSweepAt);
+                l = sweepSide == 'r' ? 0 : v;
+                r = sweepSide == 'l' ? 0 : v;
+            } else if (bass) {
                 pos -= 2 * R;
                 const long long segLen = 4 * R;
                 static const double fr[5] = {30, 40, 50, 80, 160};

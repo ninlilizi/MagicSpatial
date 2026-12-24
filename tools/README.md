@@ -93,4 +93,17 @@ build\TimingTest\basscmp.exe a.wav b.wav
 
 Plays steady centred tones at 30, 40, 50, 80 and 160 Hz and reports each tone's level in both recordings, how far it stands above the room's noise, and the difference. A tone less than about 10 dB above the room cannot be trusted. The 160 Hz tone is a control when comparing bass-management settings, since it should not change.
 
+### Bass response at the microphone
+
+```
+build\TimingTest\record.exe 31 a.wav sweep
+build\TimingTest\bassresp.exe a.wav [b.wav ...]
+```
+
+Plays a marker chirp and then a 24 second centred sweep from 12 to 700 Hz (`sweepl` and `sweepr` play one channel alone). `bassresp.exe` reports the level in each twelfth octave from 20 to 400 Hz against the recording's typical 40-300 Hz level, how far it stands above the room's noise, the speakers' second and third harmonic distortion, and any narrow dips. With several recordings it prints them side by side.
+
+Take every measurement twice and compare the two: bands that differ by more than about 1 dB cannot be trusted. The tool names the frequencies during which another sound was picked up, and a gap in playback shows only as a disagreement between takes. A band less than about 15 dB above the noise is unreliable, as are the distortion figures wherever they jump from band to band. The result includes the microphone's own bass response and holds only for where the microphone stands.
+
+Use an omnidirectional measurement microphone for this, such as the one supplied with a receiver for its room calibration. A directional voice microphone under-reads the bass at a distance: one read 50-90 Hz some 10 dB low against an omnidirectional microphone in the same room. `record.exe` asks Windows for the unprocessed signal, because a sound card's noise suppression gates a quiet sweep to silence; it prints whether that was granted, and the recording level.
+
 `record.exe ... tone` plays pink noise for a tonal comparison. A single fixed microphone cannot judge tone when the set of playing speakers changes between recordings, so no analysis tool is provided for it; use the bench.
