@@ -626,21 +626,6 @@ private:
     // a given multichannel layout does not feed. Sized in dispatch
     // when block size is known.
     std::vector<float> m_silenceBuffer;
-
-    // --- Multichannel-path stereo-aware extraction ---
-    //
-    // When a stereo source (video, music) is mixed INTO a multichannel stream
-    // (e.g. a game playing 5.1 while a video plays stereo in another window),
-    // Windows sums both into the same endpoint channels. To preserve the
-    // stereo content's spatialization, the multichannel path runs the
-    // SpectralSeparator on FL/FR and delays channels 2-11 by kFftSize samples
-    // so everything stays time-aligned.
-    //
-    // Ring buffers: channels 2..11 only (0/1 delayed by the separator itself).
-    static constexpr int kMcDelaySize = SpectralSeparator::kFftSize;
-    std::vector<float> m_mcDelayRing[kNumInputs];   // size kMcDelaySize
-    std::vector<float> m_mcDelayed[kNumInputs];     // size maxFrames
-    int m_mcDelayPos = 0;
 };
 
 } // namespace MagicSpatial

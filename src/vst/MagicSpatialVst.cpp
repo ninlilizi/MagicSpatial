@@ -1299,15 +1299,6 @@ void MagicSpatialVst::InitSpatialDsp() {
         for (auto& f : m_washLpHeight) f.SetCoeffs(heightLp);
     }
 
-    // Delay rings + scratch for stereo-aware multichannel extraction.
-    // Only channels 2..11 need delaying; FL/FR (0/1) come out of the
-    // SpectralSeparator already kFftSize-delayed.
-    for (int ch = 2; ch < kNumInputs; ++ch) {
-        m_mcDelayRing[ch].assign(kMcDelaySize, 0.0f);
-        m_mcDelayed[ch].resize(maxFrames);
-    }
-    m_mcDelayPos = 0;
-
     // --- Feature 1: Early-reflection pre-delay (kRearPreDelayMs) ---
     m_rearDelayLength = static_cast<int>(sr * static_cast<float>(kRearPreDelayMs) / 1000.0f);
     if (m_rearDelayLength > kRearPreDelayMaxSamples)
