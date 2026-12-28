@@ -106,4 +106,14 @@ Take every measurement twice and compare the two: bands that differ by more than
 
 Use an omnidirectional measurement microphone for this, such as the one supplied with a receiver for its room calibration. A directional voice microphone under-reads the bass at a distance: one read 50-90 Hz some 10 dB low against an omnidirectional microphone in the same room. `record.exe` asks Windows for the unprocessed signal, because a sound card's noise suppression gates a quiet sweep to silence; it prints whether that was granted, and the recording level.
 
+### One speaker's response
+
+```
+build\TimingTest\record.exe 27 fl.wav wide0
+build\TimingTest\record.exe 27 sl.wav wide4
+build\TimingTest\wideresp.exe fl.wav sl.wav
+```
+
+`wideN` plays a marker chirp and a 20 second sweep from 20 Hz to 20 kHz on output channel N alone: 0 front left, 1 front right, 2 centre, 4 surround left, 5 surround right. It also holds a small steady offset on the two surround channels, which the plugin takes for a 5.1 source, so every channel goes straight to its own speaker with no upmix; the log shows `channel bed` while it plays. `wideresp.exe` prints the power in each third octave from 50 Hz to 16 kHz against the first recording's typical 300 Hz - 3 kHz level, so speakers recorded at one volume setting compare directly in level and in tone. It reads the speaker's sound together with the room's reply over 0.6 seconds. Below the receiver's crossover the reading is the subwoofer's. The microphone's own treble response is in every reading, so compare speakers with each other instead of judging one alone.
+
 `record.exe ... tone` plays pink noise for a tonal comparison. A single fixed microphone cannot judge tone when the set of playing speakers changes between recordings, so no analysis tool is provided for it; use the bench.
