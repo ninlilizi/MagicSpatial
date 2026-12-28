@@ -47,11 +47,12 @@ enum class SpeakerLayout {
 //   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
 //   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
 //  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
+//  11 - FrontEQ:  Off / Low / Medium / High fixed lift for front speakers that stand behind monitors
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 11;
+    static constexpr int kNumParams  = 12;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -90,7 +91,7 @@ private:
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
     // to the volume slider (eleven 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 400, 370};
+    ERect m_editorRect{0, 0, 430, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -204,6 +205,37 @@ private:
     float m_clarityHold = 0.0f, m_clarityEnv = 0.0f;
     float m_clarityGuard[3] = {1.0f, 1.0f, 1.0f};
     void ApplyClarity(int which, float* buf, uint32_t frames);
+
+    // Front lift: a fixed correction for front speakers that stand behind the
+    // listener's monitors. Measured at the seat, one speaker at a time, both
+    // fronts read 4 to 7 dB under the surrounds from 1.3 to 2.5 kHz and fell
+    // away above 10 kHz, while the surrounds, which have a clear path, did
+    // neither; so the wash sounded brighter than the stage it extends. The
+    // peak returns most of the presence band and the shelf part of the top
+    // octave, each deliberately a little short of the measured gap. Only the
+    // stereo upmix's fronts take it; a multichannel source's own front
+    // channels pass as they came. The added part is held under
+    // kClarityCeiling in the same way as Clarity's, for the same reason.
+    //
+    // Medium is the measured correction: kFrontLiftPeakDb and
+    // kFrontLiftShelfDb as written. The other choices scale both by
+    // kFrontLiftScale, so Low is half of it and High half as much again.
+    // Combo encoding is sel / 3.
+    static constexpr int   kFrontLiftCount = 4;
+    static constexpr float kFrontLiftScale[kFrontLiftCount] = {0.0f, 0.5f, 1.0f, 1.5f};
+    static constexpr float kFrontLiftPeakHz  = 1750.0f;
+    static constexpr float kFrontLiftPeakQ   = 1.4f;
+    static constexpr float kFrontLiftPeakDb  = 4.0f;
+    static constexpr float kFrontLiftShelfHz = 12000.0f;
+    static constexpr float kFrontLiftShelfDb = 3.0f;
+    float m_paramFrontLift = 2.0f / 3.0f;  // Medium
+    int   FrontLiftIndex() const;
+    int   m_frontLiftApplied = -1;    // the choice the filters are designed for
+    void  UpdateFrontLift();
+    BiquadFilter m_frontLift[2][2];   // [left/right][peak, shelf]
+    std::vector<float> m_sFrontLift;
+    float m_frontLiftGuard[2] = {1.0f, 1.0f};
+    void ApplyFrontLift(int which, float* buf, uint32_t frames);
 
     // A listening aid, not a voicing: plays the stereo upmix with one group
     // of speakers silenced, or with one group alone, so a fault heard in the

@@ -24,6 +24,13 @@ BiquadCoeffs DesignHighpass(float cutoffHz, float sampleRate);
 // centre. Added to its own input scaled by k, it makes a peaking lift of 1 + k.
 BiquadCoeffs DesignBandpass(float centreHz, float q, float sampleRate);
 
+// Design a peaking filter: gainDb at centreHz, unity well away from it.
+BiquadCoeffs DesignPeaking(float centreHz, float q, float gainDb, float sampleRate);
+
+// Design a high shelf: gainDb well above cornerHz, half of it (in dB) at the
+// corner, unity well below.
+BiquadCoeffs DesignHighShelf(float cornerHz, float gainDb, float sampleRate);
+
 // Process a block of samples through the biquad in-place or out-of-place.
 void ProcessBiquad(const BiquadCoeffs& coeffs, BiquadState& state,
                    const float* input, float* output, uint32_t count);

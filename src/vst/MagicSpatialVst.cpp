@@ -30,6 +30,7 @@ enum EditorCtrlID {
     ID_REARS_COMBO        = 1011,
     ID_MONITOR_COMBO      = 1012,
     ID_CLARITY_COMBO      = 1013,
+    ID_FRONT_LIFT_COMBO   = 1014,
 };
 
 // Monitor choices: the name shown in the editor, the 8-character form a host
@@ -119,6 +120,9 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             else if (id == ID_CLARITY_COMBO) {
                 plugin->m_paramClarity = static_cast<float>(sel) / 3.0f;
+            }
+            else if (id == ID_FRONT_LIFT_COMBO) {
+                plugin->m_paramFrontLift = static_cast<float>(sel) / 3.0f;
             }
         }
         return 0;
@@ -497,6 +501,24 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         SendMessageW(clarityCombo, CB_SETCURSEL, ClarityIndex(), 0);
         y += 30;
 
+        // --- Front lift combo ---
+        // A fixed presence and top-octave lift for front speakers that stand
+        // behind the listener's monitors. Medium is the measured correction.
+        CreateWindowW(L"STATIC", L"Front lift:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
+        HWND frontLiftCombo = CreateWindowW(L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+            ctrlX, y, ctrlW, 140, hwnd,
+            reinterpret_cast<HMENU>(ID_FRONT_LIFT_COMBO), hInst, nullptr);
+        for (int i = 0; i < kFrontLiftCount; ++i) {
+            wchar_t txt[16];
+            swprintf(txt, 16, L"%hs", kClarityNames[i]);
+            SendMessageW(frontLiftCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
+        }
+        SendMessageW(frontLiftCombo, CB_SETCURSEL, FrontLiftIndex(), 0);
+        y += 30;
+
         // --- Monitor combo ---
         // Listening aid: silence one speaker group of the upmix, or hear one
         // alone. Leave on All for normal use.
@@ -578,6 +600,7 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 8: CopyParamString(buf, "Rears"); break;
             case 9: CopyParamString(buf, "Monitor"); break;
             case 10: CopyParamString(buf, "Clarity"); break;
+            case 11: CopyParamString(buf, "FrontEQ"); break;
             }
         }
         return 0;
@@ -639,6 +662,9 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 10:
                 CopyParamString(buf, kClarityNames[ClarityIndex()]);
                 break;
+            case 11:
+                CopyParamString(buf, kClarityNames[FrontLiftIndex()]);
+                break;
             }
         }
         return 0;
@@ -691,6 +717,9 @@ void MagicSpatialVst::SetParameter(VstInt32 index, float value) {
     case 10:
         m_paramClarity = value;
         break;
+    case 11:
+        m_paramFrontLift = value;
+        break;
     }
 }
 
@@ -698,6 +727,7 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     const long long key = (static_cast<long long>(RearLevelIndex()) << 32)
                   | (static_cast<long long>(MonitorIndex()) << 36)
                   | (static_cast<long long>(ClarityIndex()) << 40)
+                  | (static_cast<long long>(FrontLiftIndex()) << 44)
                   | (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
                   | ((ReceiverBassMgmt() ? 1 : 0) << 8)
                   | (static_cast<int>(m_paramMode * 4.0f + 0.5f) << 9)
@@ -708,11 +738,12 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     if (key != m_loggedParamKey) {
         m_loggedParamKey = key;
         LogMsg("params: Mode=%.2f Speakers=%.2f Surround=%s BassMgmt=%s LfeCut=%d Hz "
-               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s Monitor=%s Volume=%.2f\n",
+               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s FrontEQ=%s Monitor=%s Volume=%.2f\n",
                m_paramMode, m_paramSpeakers, m_paramSurroundPos >= 0.5f ? "Rear" : "Side",
                ReceiverBassMgmt() ? "Receiver" : "Plugin",
                static_cast<int>(LfeCutoffHz()), static_cast<int>(SubLevelDb()),
                static_cast<int>(HeightLevelDb()), RearLevelDb(), kClarityNames[ClarityIndex()],
+               kClarityNames[FrontLiftIndex()],
                kMonitorNames[MonitorIndex()], m_paramMasterGain);
     }
     const int state = (m_spatialWriter.IsActive() ? 1 : 0) | (static_cast<int>(layout) << 1);
@@ -777,6 +808,48 @@ int MagicSpatialVst::ClarityIndex() const {
     return std::clamp(idx, 0, kClarityCount - 1);
 }
 
+int MagicSpatialVst::FrontLiftIndex() const {
+    int idx = static_cast<int>(m_paramFrontLift * 3.0f + 0.5f);
+    return std::clamp(idx, 0, kFrontLiftCount - 1);
+}
+
+// Designs the front lift's filters for the present choice. Their state is
+// kept across a change, so turning the dial does not click.
+void MagicSpatialVst::UpdateFrontLift() {
+    const int idx = FrontLiftIndex();
+    if (idx == m_frontLiftApplied) return;
+    const float scale = kFrontLiftScale[idx];
+    for (auto& side : m_frontLift) {
+        side[0].SetCoeffs(DesignPeaking(kFrontLiftPeakHz, kFrontLiftPeakQ, kFrontLiftPeakDb * scale, m_sampleRate));
+        side[1].SetCoeffs(DesignHighShelf(kFrontLiftShelfHz, kFrontLiftShelfDb * scale, m_sampleRate));
+    }
+    m_frontLiftApplied = idx;
+}
+
+// Applies the fixed front lift to buf. What the filters add is held back,
+// sample by sample, wherever the sum would pass kClarityCeiling, and let back
+// in over kClarityGuardMs; what the fronts would have played without the lift
+// is never turned down.
+void MagicSpatialVst::ApplyFrontLift(int which, float* buf, uint32_t frames) {
+    m_frontLift[which][0].Process(buf, m_sFrontLift.data(), frames);
+    m_frontLift[which][1].Process(m_sFrontLift.data(), m_sFrontLift.data(), frames);
+    if (FrontLiftIndex() == 0) return;   // the filters still run, so switching on does not click
+    const float recover = 1.0f - std::exp(-1.0f / (kClarityGuardMs * 0.001f * m_sampleRate));
+    float guard = m_frontLiftGuard[which];
+    for (uint32_t i = 0; i < frames; ++i) {
+        const float x = buf[i];
+        const float add = m_sFrontLift[i] - x;
+        guard += recover * (1.0f - guard);
+        const float over = std::fabs(x + add * guard) - kClarityCeiling;
+        if (over > 0.0f && std::fabs(add) > 1e-9f) {
+            const float room = std::max(0.0f, kClarityCeiling - std::fabs(x));
+            guard = std::min(guard, room / std::fabs(add));
+        }
+        buf[i] = x + add * guard;
+    }
+    m_frontLiftGuard[which] = guard;
+}
+
 // Adds the presence band of buf back to it, scaled by the lift already worked
 // out for each sample of this block in m_sClarityGain. The band is a bandpass
 // with unity gain and zero phase at its centre, so the sum is a peaking lift
@@ -820,6 +893,7 @@ float MagicSpatialVst::GetParameter(VstInt32 index) {
     case 8: return m_paramRears;
     case 9: return m_paramMonitor;
     case 10: return m_paramClarity;
+    case 11: return m_paramFrontLift;
     default: return 0.0f;
     }
 }
@@ -1186,6 +1260,10 @@ void MagicSpatialVst::InitSpatialDsp() {
     m_sClarityGain.resize(maxFrames); m_sClarityBand.resize(maxFrames);
     m_clarityHold = m_clarityEnv = 0.0f;
     for (float& g : m_clarityGuard) g = 1.0f;
+    for (auto& side : m_frontLift) { side[0].Reset(); side[1].Reset(); }
+    m_frontLiftApplied = -1;   // forces a design on the first block
+    m_sFrontLift.resize(maxFrames);
+    for (float& g : m_frontLiftGuard) g = 1.0f;
     m_lfeCutoffApplied = 0.0f;  // forces a coefficient design on the first block
     m_mcHpOut.resize(maxFrames);
     m_mcBedSum.resize(maxFrames);
@@ -1879,6 +1957,9 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         for (auto& f : m_frontHp[0]) f.Process(m_sResidualL.data(), m_sResidualL.data(), frames);
         for (auto& f : m_frontHp[1]) f.Process(m_sResidualR.data(), m_sResidualR.data(), frames);
     }
+    UpdateFrontLift();
+    ApplyFrontLift(0, m_sResidualL.data(), frames);
+    ApplyFrontLift(1, m_sResidualR.data(), frames);
     ApplyClarity(0, m_sResidualL.data(), frames);
     ApplyClarity(1, m_sResidualR.data(), frames);
     if (monitor.front == 0.0f) {
