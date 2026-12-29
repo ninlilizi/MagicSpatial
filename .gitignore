@@ -418,5 +418,5 @@ FodyWeavers.xsd
 *.msp
 
 # Staging build output (live DLL in build/Release is locked by the audio engine)
-build/Staging/
-build/intermediate/Staging/
+build/Staging*/
+build/intermediate/Staging*/
