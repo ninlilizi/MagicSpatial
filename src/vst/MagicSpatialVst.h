@@ -49,6 +49,7 @@ enum class SpeakerLayout {
 //  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
 //  11 - FrontEQ:  Off / Low / Medium / High fixed lift for front speakers that stand behind monitors
 //  12 - CentreEQ: Off / Low / Medium / High fixed lift for a centre speaker that stands behind a monitor
+//                 (both lifts apply to the stereo upmix and to a multichannel source's own channels)
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
@@ -213,10 +214,11 @@ private:
     // away above 10 kHz, while the surrounds, which have a clear path, did
     // neither; so the wash sounded brighter than the stage it extends. The
     // peak returns most of the presence band and the shelf part of the top
-    // octave, each deliberately a little short of the measured gap. Only the
-    // stereo upmix's fronts take it; a multichannel source's own front
-    // channels pass as they came. The added part is held under
-    // kClarityCeiling in the same way as Clarity's, for the same reason.
+    // octave, each deliberately a little short of the measured gap. The
+    // correction belongs to the speakers, not to the upmix, so a multichannel
+    // source's own front channels take it as well as the stereo upmix's
+    // fronts. The added part is held under kClarityCeiling in the same way as
+    // Clarity's, for the same reason.
     //
     // Medium is the measured correction: kFrontLiftPeakDb and
     // kFrontLiftShelfDb as written. The other choices scale both by
@@ -243,10 +245,10 @@ private:
     // about 4 dB under them at 2 to 2.5 kHz and 5 to 7 dB under above 12 kHz.
     // The hollow is narrower than the fronts' and sits higher, so the peak is
     // narrower too; the band either side of it reads at or above the
-    // surrounds and is left alone. Unlike the front lift it is applied to a
-    // multichannel source's own centre channel as well as to the stereo
-    // upmix's centre, because that channel is where a film or a game puts its
-    // speech, and the upmix's centre is only a small part of what it plays.
+    // surrounds and is left alone. Like the front lift it is applied to a
+    // multichannel source's own channel as well as to the stereo upmix's
+    // centre; that channel is where a film or a game puts its speech, and the
+    // upmix's centre is only a small part of what it plays.
     // Choices and encoding as for the front lift.
     static constexpr float kCentreLiftPeakHz  = 2250.0f;
     static constexpr float kCentreLiftPeakQ   = 2.5f;

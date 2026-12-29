@@ -2524,10 +2524,12 @@ void MagicSpatialVst::ProcessMultichannelBed(float** inputs, float** outputs,
         }
     }
 
-    // The centre speaker's correction belongs to the speaker, not to the
-    // upmix: a source's own centre channel takes it too.
+    // The front and centre corrections belong to the speakers, not to the
+    // upmix: a source's own front three channels take them too.
     InitSpatialDsp();
     UpdateSpeakerLifts();
+    ApplyFrontLift(0, outputs[CH_FL], frames);
+    ApplyFrontLift(1, outputs[CH_FR], frames);
     ApplyCentreLift(outputs[CH_C], frames);
 
     for (int ch = channelCount; ch < kAtmosChannelCount; ++ch) {
