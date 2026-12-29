@@ -48,11 +48,12 @@ enum class SpeakerLayout {
 //   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
 //  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
 //  11 - FrontEQ:  Off / Low / Medium / High fixed lift for front speakers that stand behind monitors
+//  12 - CentreEQ: Off / Low / Medium / High fixed lift for a centre speaker that stands behind a monitor
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 12;
+    static constexpr int kNumParams  = 13;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -91,7 +92,7 @@ private:
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
     // to the volume slider (eleven 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 430, 370};
+    ERect m_editorRect{0, 0, 460, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -231,11 +232,35 @@ private:
     float m_paramFrontLift = 2.0f / 3.0f;  // Medium
     int   FrontLiftIndex() const;
     int   m_frontLiftApplied = -1;    // the choice the filters are designed for
-    void  UpdateFrontLift();
     BiquadFilter m_frontLift[2][2];   // [left/right][peak, shelf]
     std::vector<float> m_sFrontLift;
     float m_frontLiftGuard[2] = {1.0f, 1.0f};
     void ApplyFrontLift(int which, float* buf, uint32_t frames);
+
+    // Centre lift: the same kind of correction for a centre speaker that
+    // stands close behind a monitor. Measured against the two surrounds, which
+    // are the same model with a clear path: level with them from 3 to 8 kHz,
+    // about 4 dB under them at 2 to 2.5 kHz and 5 to 7 dB under above 12 kHz.
+    // The hollow is narrower than the fronts' and sits higher, so the peak is
+    // narrower too; the band either side of it reads at or above the
+    // surrounds and is left alone. Unlike the front lift it is applied to a
+    // multichannel source's own centre channel as well as to the stereo
+    // upmix's centre, because that channel is where a film or a game puts its
+    // speech, and the upmix's centre is only a small part of what it plays.
+    // Choices and encoding as for the front lift.
+    static constexpr float kCentreLiftPeakHz  = 2250.0f;
+    static constexpr float kCentreLiftPeakQ   = 2.5f;
+    static constexpr float kCentreLiftPeakDb  = 4.0f;
+    static constexpr float kCentreLiftShelfHz = 12500.0f;
+    static constexpr float kCentreLiftShelfDb = 4.5f;
+    float m_paramCentreLift = 2.0f / 3.0f;  // Medium
+    int   CentreLiftIndex() const;
+    int   m_centreLiftApplied = -1;
+    BiquadFilter m_centreLift[2];     // [peak, shelf]
+    float m_centreLiftGuard = 1.0f;
+    void ApplyCentreLift(float* buf, uint32_t frames);
+    void UpdateSpeakerLifts();
+    void ApplyLift(BiquadFilter* pair, float& guard, bool on, float* buf, uint32_t frames);
 
     // A listening aid, not a voicing: plays the stereo upmix with one group
     // of speakers silenced, or with one group alone, so a fault heard in the
