@@ -1,15 +1,18 @@
-// scene.exe [music.wav] : audit of what the real plugin sends each speaker group.
+// scene.exe [music.wav [<param index> <value> ...]] : audit of what the real plugin sends each speaker group.
 // Part 1 (always): a synthetic mix whose ingredients are known - a centred voice, centred drum hits, a plucked lead
 // panned left, and unrelated left/right reverberation - so each ingredient can be traced into every speaker feed. Part
 // 2 (if a WAV is given): the real track - level of each group, how much the heights are ducked, and peak levels.
+// Index and value pairs after the WAV set plugin parameters for both parts, for example 13 0.6667 for RearLead = 2 ms.
 #include "vst/MagicSpatialVst.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <random>
+#include <utility>
 #include <vector>
 using namespace MagicSpatial;
 static const double PI = 3.14159265358979323846;
@@ -17,6 +20,7 @@ static const int kBlock = 480, kRate = 48000, kLat = 1024;
 typedef std::vector<float> V;
 typedef std::complex<double> C;
 static V g_obj[SpatialObjectWriter::OBJ_COUNT];
+static std::vector<std::pair<int, float>> g_params;
 void BenchCapture(int slot, const float *d, uint32_t n) {
     g_obj[slot].assign(d, d + n);
 }
@@ -55,6 +59,7 @@ static std::vector<V> render(const V &L, const V &R) {
     plug.Dispatcher(effSetSampleRate, 0, 0, nullptr, (float)kRate);
     plug.Dispatcher(effSetBlockSize, 0, kBlock, nullptr, 0);
     plug.Dispatcher(effMainsChanged, 0, 1, nullptr, 0);
+    for (auto &pv : g_params) plug.SetParameter(pv.first, pv.second);
     V ib[12], ob[12];
     float *ins[12];
     float *outs[12];
@@ -123,6 +128,7 @@ static double power(const V &x, size_t from) {
 }
 
 int main(int argc, char **argv) {
+    for (int a = 2; a + 1 < argc; a += 2) g_params.push_back({atoi(argv[a]), (float)atof(argv[a + 1])});
     // ---------------- Part 1: synthetic mix with known ingredients ----------------
     const size_t n = (size_t)kRate * 45;
     std::mt19937 rng(17);
@@ -371,6 +377,65 @@ int main(int argc, char **argv) {
         printf("   400 Hz-4 kHz, left against right over 100 ms slices: spread fronts %.1f dB  rears %.1f dB  heights "
                "%.1f dB;  agreement with the fronts' lean (1 = follows, 0 = unrelated): rears %.2f  heights %.2f\n",
                sp(f), sp(r), sp(h), cor(f, r), cor(f, h));
+    }
+    { // how alike two feeds are, per octave. Cross-spectra averaged over the whole track (Hann frames, half overlap).
+      // "sum" is the plain correlation of the two feeds in the band: +1 the same signal, 0 unrelated, -1 inverted; it
+      // is what two equidistant speakers do at a point midway between them. "tie" is the coherence: 1 when one feed
+      // is any fixed filtering of the other (a phase chain or a delay does not lower it), 0 when they are unrelated.
+        const size_t N = 4096;
+        const int used[6] = {FL, FR, RL, RR, HL, HR};
+        struct Pair {
+            const char *name;
+            int a, b;
+            std::vector<C> sxy;
+        } pairs[5] = {{"front L/R", FL, FR, {}},
+                      {"rear L/R", RL, RR, {}},
+                      {"height L/R", HL, HR, {}},
+                      {"rear L/front L", RL, FL, {}},
+                      {"rear R/front R", RR, FR, {}}};
+        for (auto &p : pairs) p.sxy.assign(N / 2, 0.0);
+        std::vector<std::vector<double>> sxx(NSPK, std::vector<double>(N / 2, 0.0));
+        std::vector<std::vector<C>> X(NSPK, std::vector<C>(N));
+        std::vector<double> win(N);
+        for (size_t i = 0; i < N; ++i) win[i] = 0.5 - 0.5 * cos(2 * PI * i / N);
+        for (size_t s = from; s + N <= m; s += N / 2) {
+            for (int c : used) {
+                for (size_t i = 0; i < N; ++i) X[c][i] = t[c][s + i] * win[i];
+                fft(X[c]);
+                for (size_t i = 0; i < N / 2; ++i) sxx[c][i] += std::norm(X[c][i]);
+            }
+            for (auto &p : pairs)
+                for (size_t i = 0; i < N / 2; ++i) p.sxy[i] += X[p.a][i] * std::conj(X[p.b][i]);
+        }
+        printf("   likeness of two feeds per octave: sum = correlation (+1 same signal, 0 unrelated, -1 inverted), tie = "
+               "coherence (1 = one is a fixed filtering of the other)\n");
+        printf("   %-13s", "octave");
+        for (auto &p : pairs) printf("  %-15s", p.name);
+        printf("\n   %-13s", "");
+        for (int k = 0; k < 5; ++k) printf("  %-15s", "  sum    tie");
+        printf("\n");
+        const double edges[8] = {125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+        for (int b = 0; b < 7; ++b) {
+            size_t lo = (size_t)(edges[b] * N / kRate), hi = (size_t)(edges[b + 1] * N / kRate);
+            char label[32];
+            if (edges[b] < 1000)
+                snprintf(label, sizeof label, "%.0f-%.0f Hz", edges[b], edges[b + 1]);
+            else
+                snprintf(label, sizeof label, "%.0f-%.0f kHz", edges[b] / 1000, edges[b + 1] / 1000);
+            printf("   %-13s", label);
+            for (auto &p : pairs) {
+                double re = 0, cross = 0, pa = 0, pb = 0, papb = 0;
+                for (size_t i = lo; i < hi; ++i) {
+                    re += p.sxy[i].real();
+                    cross += std::norm(p.sxy[i]);
+                    pa += sxx[p.a][i];
+                    pb += sxx[p.b][i];
+                    papb += sxx[p.a][i] * sxx[p.b][i];
+                }
+                printf("  %+5.2f  %5.2f  ", re / sqrt(pa * pb + 1e-30), sqrt(cross / (papb + 1e-30)));
+            }
+            printf("\n");
+        }
     }
     printf("   peak level per feed (the output stage starts to round off above 0.90):");
     const char *nm[NSPK] = {"front L", "front R", "centre", "rear L", "rear R", "height L", "height R", "sub"};

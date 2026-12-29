@@ -24,9 +24,11 @@ bash tools/bench.sh "track one.wav" "track two.wav"
 Takes stereo PCM WAVs at any sample rate and prints, for the plugin as it stands in `src/`:
 
 1. **A known-ingredient scene.** A synthetic mix of a centred voice, centred drum hits, a plucked lead panned left and unrelated left/right reverberation, with each ingredient traced into every speaker feed, and the lead's attack against its sustain.
-2. **Per track:** the power of each speaker group against plain stereo, how far the heights dip against the rears, how much the left-right balance of the rears and heights moves and whether it follows the fronts, a third-octave chart of total power against plain stereo, and every moment a feed exceeds the output stage's soft knee with what the rounding costs.
+2. **Per track:** the power of each speaker group against plain stereo, how far the heights dip against the rears, how much the left-right balance of the rears and heights moves and whether it follows the fronts, how alike the two feeds of each pair are in every octave, a third-octave chart of total power against plain stereo, and every moment a feed exceeds the output stage's soft knee with what the rounding costs.
 
 `build/TimingTest/bands.exe <wav> [seconds] [<param index> <value> ...]` runs the band chart alone and can set plugin parameters, for example `6 0` for BassMgmt = Plugin.
+
+`build/TimingTest/scene.exe <wav> [<param index> <value> ...]` sets parameters the same way for the scene and the track figures, for example `13 0.6667` for RearLead = 2 ms.
 
 To measure a change without editing the source:
 
@@ -57,6 +59,17 @@ On two full-length reference tracks, a dense electronic mix with near-mono bass 
 | Left-right movement 400 Hz-4 kHz: fronts / rears | 3.0 / 2.6 dB | 2.0 / 1.3 dB |
 | Agreement of the rears' lean with the fronts' | 0.77 | 0.71 |
 | Time a height feed spends over the soft knee | none | under 1 ms in 203 s |
+
+The likeness table gives two figures per pair of feeds and octave. `sum` is their correlation: +1 means both speakers play the same signal, 0 unrelated signals, -1 the same signal inverted. `tie` is their coherence: it stays at 1 when one feed is a fixed filtering of the other, so a phase chain or a delay does not lower it. Paths with square brackets must be given with a drive letter (`D:/...`), not as `/d/...`.
+
+| Likeness (`sum`) | Near-mono bass | Wide bass |
+|---|---|---|
+| Fronts left/right, 250 Hz-2 kHz | +0.52 to +0.65 | +0.35 to +0.43 |
+| Rears left/right, 125-500 Hz | +0.97 to +1.00 | +0.97 to +1.00 |
+| Rears left/right, 500 Hz-1 kHz / 1-2 kHz | +0.81 / +0.58 | +0.88 / +0.70 |
+| Rears left/right, 2-4 kHz / 4-8 kHz / 8-16 kHz | +0.21 / -0.70 / +0.27 | +0.07 / -0.76 / +0.35 |
+| Rears left/right, `tie`, all octaves | 0.90 to 1.00 | 0.96 to 1.00 |
+| Rear against the front on its own side, all octaves | within ±0.37 | within ±0.29 |
 
 ## Microphone
 
