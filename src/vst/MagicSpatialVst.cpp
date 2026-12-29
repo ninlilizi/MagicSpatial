@@ -32,11 +32,13 @@ enum EditorCtrlID {
     ID_CLARITY_COMBO      = 1013,
     ID_FRONT_LIFT_COMBO   = 1014,
     ID_CENTRE_LIFT_COMBO  = 1015,
+    ID_REAR_LEAD_COMBO    = 1016,
 };
 
 // Monitor choices: the name shown in the editor, the 8-character form a host
 // shows, and which of the four speaker groups each one lets through.
 static const char* const kClarityNames[] = {"Off", "Low", "Medium", "High"};
+static const char* const kRearLeadNames[] = {"Off", "1 ms", "2 ms", "3 ms"};
 
 static constexpr int kMonitorChoices = 9;
 static const char* const kMonitorNames[kMonitorChoices] = {
@@ -127,6 +129,9 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             else if (id == ID_CENTRE_LIFT_COMBO) {
                 plugin->m_paramCentreLift = static_cast<float>(sel) / 3.0f;
+            }
+            else if (id == ID_REAR_LEAD_COMBO) {
+                plugin->m_paramRearLead = static_cast<float>(sel) / 3.0f;
             }
         }
         return 0;
@@ -540,6 +545,24 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         SendMessageW(centreLiftCombo, CB_SETCURSEL, CentreLiftIndex(), 0);
         y += 30;
 
+        // --- Rear lead combo ---
+        // Lets the surrounds' ambience sound a little ahead of the fronts, so
+        // that it is heard from the surrounds instead of merging into the front.
+        CreateWindowW(L"STATIC", L"Rear lead:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
+        HWND rearLeadCombo = CreateWindowW(L"COMBOBOX", L"",
+            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+            ctrlX, y, ctrlW, 140, hwnd,
+            reinterpret_cast<HMENU>(ID_REAR_LEAD_COMBO), hInst, nullptr);
+        for (int i = 0; i < kRearLeadCount; ++i) {
+            wchar_t txt[16];
+            swprintf(txt, 16, L"%hs", kRearLeadNames[i]);
+            SendMessageW(rearLeadCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
+        }
+        SendMessageW(rearLeadCombo, CB_SETCURSEL, RearLeadIndex(), 0);
+        y += 30;
+
         // --- Monitor combo ---
         // Listening aid: silence one speaker group of the upmix, or hear one
         // alone. Leave on All for normal use.
@@ -623,6 +646,7 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 10: CopyParamString(buf, "Clarity"); break;
             case 11: CopyParamString(buf, "FrontEQ"); break;
             case 12: CopyParamString(buf, "CentreEQ"); break;
+            case 13: CopyParamString(buf, "RearLead"); break;
             }
         }
         return 0;
@@ -690,6 +714,9 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 12:
                 CopyParamString(buf, kClarityNames[CentreLiftIndex()]);
                 break;
+            case 13:
+                CopyParamString(buf, kRearLeadNames[RearLeadIndex()]);
+                break;
             }
         }
         return 0;
@@ -748,6 +775,9 @@ void MagicSpatialVst::SetParameter(VstInt32 index, float value) {
     case 12:
         m_paramCentreLift = value;
         break;
+    case 13:
+        m_paramRearLead = value;
+        break;
     }
 }
 
@@ -757,6 +787,7 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
                   | (static_cast<long long>(ClarityIndex()) << 40)
                   | (static_cast<long long>(FrontLiftIndex()) << 44)
                   | (static_cast<long long>(CentreLiftIndex()) << 48)
+                  | (static_cast<long long>(RearLeadIndex()) << 52)
                   | (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
                   | ((ReceiverBassMgmt() ? 1 : 0) << 8)
                   | (static_cast<int>(m_paramMode * 4.0f + 0.5f) << 9)
@@ -767,13 +798,13 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     if (key != m_loggedParamKey) {
         m_loggedParamKey = key;
         LogMsg("params: Mode=%.2f Speakers=%.2f Surround=%s BassMgmt=%s LfeCut=%d Hz "
-               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s FrontEQ=%s CentreEQ=%s Monitor=%s Volume=%.2f\n",
+               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s FrontEQ=%s CentreEQ=%s RearLead=%s Monitor=%s Volume=%.2f\n",
                m_paramMode, m_paramSpeakers, m_paramSurroundPos >= 0.5f ? "Rear" : "Side",
                ReceiverBassMgmt() ? "Receiver" : "Plugin",
                static_cast<int>(LfeCutoffHz()), static_cast<int>(SubLevelDb()),
                static_cast<int>(HeightLevelDb()), RearLevelDb(), kClarityNames[ClarityIndex()],
                kClarityNames[FrontLiftIndex()], kClarityNames[CentreLiftIndex()],
-               kMonitorNames[MonitorIndex()], m_paramMasterGain);
+               kRearLeadNames[RearLeadIndex()], kMonitorNames[MonitorIndex()], m_paramMasterGain);
     }
     const int state = (m_spatialWriter.IsActive() ? 1 : 0) | (static_cast<int>(layout) << 1);
     if (state != m_loggedRenderState) {
@@ -845,6 +876,11 @@ int MagicSpatialVst::FrontLiftIndex() const {
 int MagicSpatialVst::CentreLiftIndex() const {
     int idx = static_cast<int>(m_paramCentreLift * 3.0f + 0.5f);
     return std::clamp(idx, 0, kFrontLiftCount - 1);
+}
+
+int MagicSpatialVst::RearLeadIndex() const {
+    int idx = static_cast<int>(m_paramRearLead * 3.0f + 0.5f);
+    return std::clamp(idx, 0, kRearLeadCount - 1);
 }
 
 // Designs the front and centre lifts' filters for the present choices. Their
@@ -945,6 +981,7 @@ float MagicSpatialVst::GetParameter(VstInt32 index) {
     case 10: return m_paramClarity;
     case 11: return m_paramFrontLift;
     case 12: return m_paramCentreLift;
+    case 13: return m_paramRearLead;
     default: return 0.0f;
     }
 }
@@ -1305,6 +1342,21 @@ void MagicSpatialVst::InitSpatialDsp() {
     for (auto& v : m_sAmbBandR) v.resize(maxFrames);
     for (auto& v : m_sSideL) v.resize(maxFrames);
     for (auto& v : m_sSideR) v.resize(maxFrames);
+    {
+        const size_t ring = static_cast<size_t>(kRearLeadMs[kRearLeadCount - 1] * 0.001f * sr) + 2;
+        for (auto& d : m_leadObject) d.Resize(ring);
+        for (auto& d : m_leadBody) d.Resize(ring);
+        for (auto& d : m_leadSnap) d.Resize(ring);
+        for (auto& d : m_leadLow) d.Resize(ring);
+        const auto lp = DesignLowpass(kRearLeadSplitHz, sr);
+        const auto hp = DesignHighpass(kRearLeadSplitHz, sr);
+        for (int i = 0; i < 4; ++i) {
+            for (auto& f : m_leadLp[i]) { f.SetCoeffs(lp); f.Reset(); }
+            for (auto& f : m_leadHp[i]) { f.SetCoeffs(hp); f.Reset(); }
+        }
+        m_sLead.resize(maxFrames);
+        m_sLeadLow.resize(maxFrames);
+    }
     m_spatialCorrelation.Initialize(sr);
     m_spatialTransients.Initialize(sr);
     for (auto& f : m_clarityBand) { f.SetCoeffs(DesignBandpass(kClarityHz, kClarityQ, sr)); f.Reset(); }
@@ -1986,10 +2038,32 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         }
     }
     UpdateSpeakerLifts();
+    // Rear lead: every object but the surrounds leaves through here, held
+    // back by the chosen time. The delay lines run at zero delay too, so that
+    // a change of the setting finds them full.
+    const size_t leadSamples =
+        static_cast<size_t>(kRearLeadMs[RearLeadIndex()] * 0.001f * m_sampleRate + 0.5f);
+    auto submitLate = [&](SpatialObjectWriter::ObjectSlot slot, const float* buf) {
+        m_leadObject[slot].Process(buf, m_sLead.data(), frames, leadSamples);
+        m_spatialWriter.SubmitObjectAudio(slot, m_sLead.data(), frames);
+    };
+    // The surrounds' ambience blend, before its chain: the part below the
+    // split is held back with everything else and only the rest runs ahead.
+    // With no lead the blend is left exactly as it was.
+    auto holdLowBack = [&](int idx, float* buf) {
+        if (leadSamples == 0) return;
+        float* low = m_sLeadLow.data();
+        m_leadLp[idx][0].Process(buf, low, frames);
+        m_leadLp[idx][1].Process(low, low, frames);
+        m_leadLow[idx].Process(low, low, frames, leadSamples);
+        m_leadHp[idx][0].Process(buf, buf, frames);
+        m_leadHp[idx][1].Process(buf, buf, frames);
+        for (uint32_t i = 0; i < frames; ++i) buf[i] += low[i];
+    };
     for (uint32_t i = 0; i < frames; ++i) m_sScratch[i] = C[i] * kCenterSend * monitor.centre;
     ApplyCentreLift(m_sScratch.data(), frames);
     ApplyClarity(2, m_sScratch.data(), frames);
-    m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_VOCAL, m_sScratch.data(), frames);
+    submitLate(SpatialObjectWriter::OBJ_VOCAL, m_sScratch.data());
 
     // --- OBJ_LEFT / OBJ_RIGHT: full delayed L/R, level-restored ---
     // The direct front content carries the midrange core but inherits the
@@ -2020,8 +2094,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         std::memset(m_sResidualL.data(), 0, frames * sizeof(float));
         std::memset(m_sResidualR.data(), 0, frames * sizeof(float));
     }
-    m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_LEFT, rL, frames);
-    m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_RIGHT, rR, frames);
+    submitLate(SpatialObjectWriter::OBJ_LEFT, rL);
+    submitLate(SpatialObjectWriter::OBJ_RIGHT, rR);
 
     // Every surround and height object leaves through here. Its untouched power
     // is accumulated to size the NEXT block's share, and the ratio the previous
@@ -2073,6 +2147,13 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         float* body = m_sWashBody.data();
         for (uint32_t i = 0; i < frames; ++i) body[i] = m_sScratch[i] * g;
         m_snapDecorr[idx].Process(m_sSnap.data(), m_sScratch.data(), frames);
+        // Rear lead: in the surround objects the body and snap feeds stay in
+        // step with the fronts, and only the ambience runs ahead. The height
+        // objects are held back whole when they are sent.
+        if (idx < 4) {
+            m_leadBody[idx].Process(body, body, frames, leadSamples);
+            m_leadSnap[idx].Process(m_sScratch.data(), m_sScratch.data(), frames, leadSamples);
+        }
         // The body feed is kept out of reach of the Heights level. Run on the
         // owner's reference track, the heights were at their loudest from
         // 126 to 317 Hz, which was this feed doubled by the level, and that
@@ -2151,6 +2232,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_sAmbL[i] = blendOf(sideL);
             m_sAmbR[i] = blendOf(sideR);
         }
+        holdLowBack(0, m_sAmbL.data());
+        holdLowBack(1, m_sAmbR.data());
         m_spatialDecorr[0].Process(m_sAmbL.data(), m_sSurrL.data(), frames);
         m_spatialDecorr[1].Process(m_sAmbR.data(), m_sSurrR.data(), frames);
 
@@ -2194,6 +2277,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_sAmbL[i] = blendOf(sideL);
             m_sAmbR[i] = blendOf(sideR);
         }
+        holdLowBack(2, m_sAmbL.data());
+        holdLowBack(3, m_sAmbR.data());
         m_spatialDecorr[2].Process(m_sAmbL.data(), m_sSurrL.data(), frames);
         m_spatialDecorr[3].Process(m_sAmbR.data(), m_sSurrR.data(), frames);
 
@@ -2327,8 +2412,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         submitWash(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data(), 5,
                    kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
         GuardHeightPair(0, m_sHeightL.data(), m_sHeightR.data(), frames);
-        m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_FRONT_L, m_sHeightL.data(), frames);
-        m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data(), frames);
+        submitLate(SpatialObjectWriter::OBJ_TOP_FRONT_L, m_sHeightL.data());
+        submitLate(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data());
 
         // --- OBJ_TOP_BACK_L/R: only fed when the layout has a physical
         //     rear-height pair. Otherwise submit silence (its content was
@@ -2357,8 +2442,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             submitWash(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data(), 7,
                        kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
             GuardHeightPair(1, m_sHeightL.data(), m_sHeightR.data(), frames);
-            m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_BACK_L, m_sHeightL.data(), frames);
-            m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data(), frames);
+            submitLate(SpatialObjectWriter::OBJ_TOP_BACK_L, m_sHeightL.data());
+            submitLate(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data());
         } else {
             const float* silence = m_silenceBuffer.data();
             // Defensive: m_silenceBuffer should be sized in effSetBlockSize,
@@ -2391,7 +2476,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_sSubOut[i] += (m_sWashLow[i] + m_sWashLowHeight[i]) * redirect;
     }
     if (monitor.front == 0.0f) std::memset(m_sSubOut.data(), 0, frames * sizeof(float));
-    m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_SUBBASS, m_sSubOut.data(), frames);
+    submitLate(SpatialObjectWriter::OBJ_SUBBASS, m_sSubOut.data());
 
     // --- Per-band share: shape the wash for the next block ---
     // Each band wants its wash energy in proportion to its own bypass energy,

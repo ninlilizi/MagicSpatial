@@ -50,11 +50,12 @@ enum class SpeakerLayout {
 //  11 - FrontEQ:  Off / Low / Medium / High fixed lift for front speakers that stand behind monitors
 //  12 - CentreEQ: Off / Low / Medium / High fixed lift for a centre speaker that stands behind a monitor
 //                 (both lifts apply to the stereo upmix and to a multichannel source's own channels)
+//  13 - RearLead: Off / 1 / 2 / 3 ms by which the surrounds' ambience sounds ahead of everything else
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 13;
+    static constexpr int kNumParams  = 14;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -93,7 +94,7 @@ private:
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
     // to the volume slider (eleven 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 460, 370};
+    ERect m_editorRect{0, 0, 490, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -260,6 +261,62 @@ private:
     int   m_centreLiftApplied = -1;
     BiquadFilter m_centreLift[2];     // [peak, shelf]
     float m_centreLiftGuard = 1.0f;
+
+    // Rear lead: when two speakers play related sound a few milliseconds
+    // apart, the ear places the whole of it at the one that sounds first and
+    // hears the other only as added level (the precedence effect). The
+    // surrounds' ambience is always part of what the fronts play, sits some
+    // 5 dB under them, and leaves the plugin after them: its phase chains
+    // hold it back about 2.3 ms at 180 Hz, 1.3 ms at 350 Hz, 0.7 ms at 700 Hz
+    // and 0.45 ms at 1.4 kHz, on top of a fixed 0.15 to 0.23 ms. Later,
+    // quieter and the same sound, it has every reason to be placed at the
+    // fronts. Listening has not confirmed that reversing the order moves it:
+    // on the reference rig 2 ms was preferred for a slight chorus quality
+    // with no echo, and the surrounds were still not heard as behind.
+    //
+    // This holds everything else back instead, so that the surrounds'
+    // ambience is the first to sound: the fronts, centre, sub and heights
+    // are delayed by the chosen time, and so are the body and snap feeds
+    // inside the surround objects, which are copies of the mid and must stay
+    // in step with the fronts or the drums would be drawn backwards with the
+    // ambience. The heights move with the fronts so that their own timing
+    // against the fronts, which the height attack duck is built around, is
+    // unchanged. The plugin's latency grows by the chosen time.
+    //
+    // Only the ambience above kRearLeadSplitHz runs ahead. Below it the
+    // surrounds and the fronts add as waves, in the room and, with the
+    // receiver managing the bass, electrically in the sub, and a shift of
+    // 2 ms turns that sum around: with the whole band leading, the sum of
+    // all feeds lost 2 to 5 dB from 125 to 200 Hz and gained 4 to 6 dB at
+    // 250 Hz on two rock mixes. So the surrounds' blend is split there
+    // (LR4) and its lower part is held back with everything else. At the
+    // 2 ms setting the surrounds were in any case only ahead of the fronts
+    // from about 500 Hz up, their chains holding the low mids back by more.
+    // Combo encoding is sel / 3.
+    static constexpr float kRearLeadSplitHz = 450.0f;
+    static constexpr int   kRearLeadCount = 4;
+    static constexpr float kRearLeadMs[kRearLeadCount] = {0.0f, 1.0f, 2.0f, 3.0f};
+    float m_paramRearLead = 0.0f;  // Off
+    int   RearLeadIndex() const;
+    struct LeadDelay {
+        std::vector<float> ring;
+        size_t pos = 0;
+        void Resize(size_t n) { ring.assign(n, 0.0f); pos = 0; }
+        // out may be the same buffer as in. delay must be under ring.size().
+        void Process(const float* in, float* out, uint32_t frames, size_t delay) {
+            const size_t n = ring.size();
+            for (uint32_t i = 0; i < frames; ++i) {
+                ring[pos] = in[i];
+                out[i] = ring[(pos + n - delay) % n];
+                pos = (pos + 1) % n;
+            }
+        }
+    };
+    LeadDelay m_leadObject[SpatialObjectWriter::OBJ_COUNT];  // every object but the surrounds
+    LeadDelay m_leadBody[4], m_leadSnap[4];                  // the surrounds' body and snap feeds
+    LeadDelay m_leadLow[4];                                  // the surrounds' ambience below the split
+    BiquadFilter m_leadLp[4][2], m_leadHp[4][2];             // the split, per surround object
+    std::vector<float> m_sLead, m_sLeadLow;
     void ApplyCentreLift(float* buf, uint32_t frames);
     void UpdateSpeakerLifts();
     void ApplyLift(BiquadFilter* pair, float& guard, bool on, float* buf, uint32_t frames);
