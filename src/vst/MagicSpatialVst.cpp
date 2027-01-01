@@ -38,21 +38,22 @@ enum EditorCtrlID {
 static const char* const kClarityNames[] = {"Off", "Low", "Medium", "High"};
 static const char* const kRearLeadNames[] = {"Off", "1 ms", "2 ms", "3 ms"};
 
-static constexpr int kMonitorChoices = 9;
+static constexpr int kMonitorChoices = 10;
 static const char* const kMonitorNames[kMonitorChoices] = {
     "All", "Mute heights", "Mute rears", "Mute centre",
     "Heights only", "Rears only", "Centre only", "Fronts only",
-    "Timing test"
+    "Timing test", "Height test"
 };
 static const char* const kMonitorShort[kMonitorChoices] = {
     "All", "NoHeight", "NoRears", "NoCentre", "Heights", "Rears", "Centre", "Fronts",
-    "TimeTest"
+    "TimeTest", "HghtTest"
 };
 struct MonitorGroups { float front, centre, rear, height; };
 static constexpr MonitorGroups kMonitorGroups[kMonitorChoices] = {
     {1, 1, 1, 1}, {1, 1, 1, 0}, {1, 1, 0, 1}, {1, 0, 1, 1},
     {0, 0, 0, 1}, {0, 0, 1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0},
-    {1, 1, 1, 1}    // Timing test: the upmix is not run at all
+    {1, 1, 1, 1},   // Timing test: the upmix is not run at all
+    {1, 1, 1, 1}    // Height test: likewise
 };
 
 // Master-gain parameter mapping. Normalized 0..1 ↔ -12..+12 dB, 0.5 = unity.
@@ -117,7 +118,7 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 plugin->m_paramRears = static_cast<float>(sel) / 4.0f;
             }
             else if (id == ID_MONITOR_COMBO) {
-                plugin->m_paramMonitor = static_cast<float>(sel) / 8.0f;
+                plugin->m_paramMonitor = static_cast<float>(sel) / static_cast<float>(MagicSpatialVst::kMonitorCount - 1);
             }
             else if (id == ID_CLARITY_COMBO) {
                 plugin->m_paramClarity = static_cast<float>(sel) / 3.0f;
@@ -774,7 +775,7 @@ int MagicSpatialVst::HeightLevelIndex() const {
 
 int MagicSpatialVst::MonitorIndex() const {
     static_assert(kMonitorCount == kMonitorChoices, "Monitor tables out of step");
-    int idx = static_cast<int>(m_paramMonitor * 8.0f + 0.5f);
+    int idx = static_cast<int>(m_paramMonitor * static_cast<float>(kMonitorCount - 1) + 0.5f);
     return std::clamp(idx, 0, kMonitorCount - 1);
 }
 
@@ -1500,6 +1501,23 @@ void MagicSpatialVst::EmitTimingTest(float** outputs, uint32_t frames) {
     }
 }
 
+void MagicSpatialVst::EmitHeightTest(float** inputs, float** outputs, uint32_t frames) {
+    // The host's input buffers are ours to change for the length of the call.
+    m_speakerCorrection.Process(CH_TFL, inputs[0], frames);
+    m_speakerCorrection.Process(CH_TFR, inputs[1], frames);
+    m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_FRONT_L, inputs[0], frames);
+    m_spatialWriter.SubmitObjectAudio(SpatialObjectWriter::OBJ_TOP_FRONT_R, inputs[1], frames);
+    float* silence = m_sScratch.data();
+    std::memset(silence, 0, frames * sizeof(float));
+    for (int slot = 0; slot < SpatialObjectWriter::OBJ_COUNT; ++slot) {
+        if (slot == SpatialObjectWriter::OBJ_TOP_FRONT_L || slot == SpatialObjectWriter::OBJ_TOP_FRONT_R) continue;
+        m_spatialWriter.SubmitObjectAudio(static_cast<SpatialObjectWriter::ObjectSlot>(slot), silence, frames);
+    }
+    for (int ch = 0; ch < kAtmosChannelCount; ++ch) {
+        std::memset(outputs[ch], 0, frames * sizeof(float));
+    }
+}
+
 void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, VstInt32 sampleFrames) {
     InitSpatialDsp();
     ApplyLfeCutoff();
@@ -1512,6 +1530,10 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
 
     if (MonitorIndex() == kMonitorTimingTest) {
         EmitTimingTest(outputs, static_cast<uint32_t>(sampleFrames));
+        return;
+    }
+    if (MonitorIndex() == kMonitorHeightTest) {
+        EmitHeightTest(inputs, outputs, static_cast<uint32_t>(sampleFrames));
         return;
     }
 

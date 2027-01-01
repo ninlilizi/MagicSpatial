@@ -129,4 +129,13 @@ build\TimingTest\wideresp.exe fl.wav sl.wav
 
 `wideN` plays a marker chirp and a 20 second sweep from 20 Hz to 20 kHz on output channel N alone: 0 front left, 1 front right, 2 centre, 4 surround left, 5 surround right. It also holds a small steady offset on the two surround channels, which the plugin takes for a 5.1 source, so every channel goes straight to its own speaker with no upmix; the log shows `channel bed` while it plays. `wideresp.exe` prints the power in each third octave from 50 Hz to 16 kHz against the first recording's typical 300 Hz - 3 kHz level, so speakers recorded at one volume setting compare directly in level and in tone. It reads the speaker's sound together with the room's reply over 0.6 seconds. Below the receiver's crossover the reading is the subwoofer's. The microphone's own treble response is in every reading, so compare speakers with each other instead of judging one alone.
 
+To measure a height speaker, set Monitor to "Height test" and play the same sweep as a stereo source:
+
+```
+build\TimingTest\record.exe 27 hl.wav wide0s
+build\TimingTest\record.exe 27 hr.wav wide1s
+```
+
+An endpoint with eight channels has no height channels to play a sweep on. In this mode the plugin sends the source's left channel, with nothing done to it, to the left height speaker and its right to the right, and nothing anywhere else, so `wide0s` plays from the left height alone and `wide1s` from the right, at the level the other speakers' sweeps have.
+
 `record.exe ... tone` plays pink noise for a tonal comparison. A single fixed microphone cannot judge tone when the set of playing speakers changes between recordings, so no analysis tool is provided for it; use the bench.

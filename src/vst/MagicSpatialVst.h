@@ -46,7 +46,7 @@ enum class SpeakerLayout {
 //   6 - BassMgmt: Plugin / Receiver - who owns the speaker crossovers
 //   7 - Heights:  0..+12 dB on the height speakers of the stereo upmix
 //   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
-//   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
+//   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone, or a measuring signal
 //  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
 //  11 - RearLead: Off / 1 / 2 / 3 ms by which the surrounds' ambience sounds ahead of everything else
 class MagicSpatialVst {
@@ -276,11 +276,12 @@ private:
     // room can be traced to the speakers that make it. The four groups are
     // the fronts (with the sub), the centre, the rears (side and back
     // objects) and the heights. Nothing upstream changes, so each group
-    // plays exactly what it plays under All. The last choice is a
-    // measurement, not a listening aid: see EmitTimingTest. Combo encoding
-    // is sel / 8.
-    static constexpr int kMonitorCount = 9;
+    // plays exactly what it plays under All. The last two choices are
+    // measurements, not listening aids: see EmitTimingTest and
+    // EmitHeightTest. Combo encoding is sel / (kMonitorCount - 1).
+    static constexpr int kMonitorCount = 10;
     static constexpr int kMonitorTimingTest = 8;
+    static constexpr int kMonitorHeightTest = 9;
 
     // Timing test. The upmix is replaced by a short sweep sent to one speaker
     // at a time: front left, front right, centre, surround left, surround
@@ -299,6 +300,15 @@ private:
     std::vector<float> m_testSweep;
     uint64_t m_testPos = 0;
     void EmitTimingTest(float** outputs, uint32_t frames);
+
+    // Height test. The upmix is replaced by the stereo source itself, its
+    // left channel sent to the top-front left speaker and its right to the
+    // top-front right, with every other speaker silent and nothing done to
+    // the signal but the speaker correction, if a module for it is installed. An endpoint
+    // with eight channels has no height channels for a test signal to be
+    // played on, so this is the one way to play a sweep through a single
+    // height speaker and record its response.
+    void EmitHeightTest(float** inputs, float** outputs, uint32_t frames);
     float m_paramMonitor = 0.0f;  // All
     int   MonitorIndex() const;
 
