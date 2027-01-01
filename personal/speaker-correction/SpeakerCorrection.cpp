@@ -7,11 +7,11 @@
 //
 //  1. A VST2 plugin for Equalizer APO, placed ahead of MagicSpatial in the
 //     chain. It applies the bass voicing to everything that passes, and
-//     carries the dials for all three corrections.
+//     carries the dials for everything.
 //  2. A MagicSpatial speaker correction module (core/SpeakerCorrectionApi.h).
-//     MagicSpatial finds the DLL beside itself and passes its front left,
-//     front right and centre feeds through it, which is the only place those
-//     feeds can be reached one speaker at a time.
+//     MagicSpatial finds the DLL beside itself and passes every speaker feed
+//     but the subwoofer's through it, which is the only place those feeds
+//     can be reached one speaker at a time.
 //
 // Both faces must be the same loaded DLL, since the dials reach the module
 // through this file's globals: keep it in MagicSpatial.dll's folder and point
@@ -42,122 +42,211 @@ using MagicSpatial::LogMsg;
 constexpr double kPi = 3.14159265358979323846;
 
 // ---------------------------------------------------------------------------
-// Front and centre lifts
+// Filters
 // ---------------------------------------------------------------------------
-//
-// Front lift: the front speakers stand behind the monitors. Measured at the
-// seat, one speaker at a time, both fronts read 4 to 7 dB under the surrounds
-// from 1.3 to 2.5 kHz and fell away above 10 kHz, while the surrounds, which
-// have a clear path, did neither; so the wash sounded brighter than the stage
-// it extends. The peak returns most of the presence band and the shelf part
-// of the top octave, each deliberately a little short of the measured gap.
-//
-// Centre lift: the centre stands close behind the main monitor. Measured
-// against the two surrounds, which are the same model with a clear path:
-// level with them from 3 to 8 kHz, about 4 dB under them at 2 to 2.5 kHz and
-// 5 to 7 dB under above 12 kHz. The hollow is narrower than the fronts' and
-// sits higher, so the peak is narrower too; the band either side of it reads
-// at or above the surrounds and is left alone.
-//
-// Medium is the measured correction, as written below. The other choices
-// scale both gains by kLiftScale, so Low is half of it and High half as much
-// again. Dial encoding is choice / 3.
-//
-// A lift lands on samples that may already be at full scale, and MagicSpatial's
-// output stage rounds off anything above 0.9. So the part a lift adds is held
-// back, sample by sample, by whatever keeps the sum under kCeiling, and let
-// back in over kGuardMs. What the speaker would have played without the lift
-// is never turned down.
 
-struct LiftSpec {
-    float peakHz, peakQ, peakDb;
-    float shelfHz, shelfDb;
-};
-constexpr LiftSpec kFrontLift  = {1750.0f, 1.4f, 4.0f, 12000.0f, 3.0f};
-constexpr LiftSpec kCentreLift = {2250.0f, 2.5f, 4.0f, 12500.0f, 4.5f};
-
-constexpr int   kLiftChoices = 4;
-constexpr float kLiftScale[kLiftChoices] = {0.0f, 0.5f, 1.0f, 1.5f};
-const char* const kLiftNames[kLiftChoices] = {"Off", "Low", "Medium", "High"};
-constexpr float kCeiling = 0.9f;
-constexpr float kGuardMs = 5.0f;
-
-// The dials. Global, because they are set on the VST face and read on the
-// module face, which MagicSpatial drives. Medium until a VST instance says
-// otherwise.
-std::atomic<float> g_paramFront{2.0f / 3.0f};
-std::atomic<float> g_paramCentre{2.0f / 3.0f};
-
-int LiftChoice(const std::atomic<float>& param) {
-    const int idx = static_cast<int>(param.load(std::memory_order_relaxed) * 3.0f + 0.5f);
-    return std::clamp(idx, 0, kLiftChoices - 1);
-}
-
-// Direct form II transposed, in single precision.
+// Direct form II transposed, in double precision: at bass frequencies a
+// single-precision biquad's state carries audible rounding noise.
 struct Biquad {
-    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-    float z1 = 0.0f, z2 = 0.0f;
-    float Tick(float x) {
-        const float y = b0 * x + z1;
+    double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+    double z1 = 0.0, z2 = 0.0;
+    double Tick(double x) {
+        const double y = b0 * x + z1;
         z1 = b1 * x - a1 * y + z2;
         z2 = b2 * x - a2 * y;
         return y;
     }
+    // The state is left alone, so a change of gain does not click.
+    void Set(double nb0, double nb1, double nb2, double na0, double na1, double na2) {
+        b0 = nb0 / na0; b1 = nb1 / na0; b2 = nb2 / na0;
+        a1 = na1 / na0; a2 = na2 / na0;
+    }
 };
 
-// Peaking filter: gainDb at centreHz, unity well away from it. The state is
-// left alone, so a change of gain does not click.
-void DesignPeaking(Biquad& f, float centreHz, float q, float gainDb, float sampleRate) {
-    const float A = std::pow(10.0f, gainDb / 40.0f);
-    const float w0 = 2.0f * static_cast<float>(kPi) * centreHz / sampleRate;
-    const float alpha = std::sin(w0) / (2.0f * q);
-    const float a0 = 1.0f + alpha / A;
-    f.b0 = (1.0f + alpha * A) / a0;
-    f.b1 = (-2.0f * std::cos(w0)) / a0;
-    f.b2 = (1.0f - alpha * A) / a0;
-    f.a1 = f.b1;
-    f.a2 = (1.0f - alpha / A) / a0;
+// Peaking filter: gainDb at centreHz, unity well away from it.
+void DesignPeaking(Biquad& f, double centreHz, double q, double gainDb, double sampleRate) {
+    const double A = std::pow(10.0, gainDb / 40.0);
+    const double w0 = 2.0 * kPi * centreHz / sampleRate;
+    const double alpha = std::sin(w0) / (2.0 * q);
+    const double cs = std::cos(w0);
+    f.Set(1.0 + alpha * A, -2.0 * cs, 1.0 - alpha * A,
+          1.0 + alpha / A, -2.0 * cs, 1.0 - alpha / A);
+}
+
+// Low shelf of the given slope centred on centreHz, as Equalizer APO's LS.
+void DesignLowShelf(Biquad& f, double centreHz, double slope, double gainDb, double sampleRate) {
+    const double A = std::pow(10.0, gainDb / 40.0);
+    const double w0 = 2.0 * kPi * centreHz / sampleRate;
+    const double sn = std::sin(w0), cs = std::cos(w0);
+    const double alpha = sn / 2.0 * std::sqrt((A + 1.0 / A) * (1.0 / slope - 1.0) + 2.0);
+    const double beta = 2.0 * std::sqrt(A) * alpha;
+    f.Set(A * ((A + 1.0) - (A - 1.0) * cs + beta),
+          2.0 * A * ((A - 1.0) - (A + 1.0) * cs),
+          A * ((A + 1.0) - (A - 1.0) * cs - beta),
+          (A + 1.0) + (A - 1.0) * cs + beta,
+          -2.0 * ((A - 1.0) + (A + 1.0) * cs),
+          (A + 1.0) + (A - 1.0) * cs - beta);
 }
 
 // High shelf: gainDb well above cornerHz, half of it (in dB) at the corner,
-// unity well below. Shelf slope of 1: the steepest that neither overshoots
-// nor dips.
-void DesignHighShelf(Biquad& f, float cornerHz, float gainDb, float sampleRate) {
-    const float A = std::pow(10.0f, gainDb / 40.0f);
-    const float w0 = 2.0f * static_cast<float>(kPi) * cornerHz / sampleRate;
-    const float cosw0 = std::cos(w0);
-    const float root = 2.0f * std::sqrt(A) * std::sin(w0) / 2.0f * std::sqrt(2.0f);
-    const float a0 = (A + 1.0f) - (A - 1.0f) * cosw0 + root;
-    f.b0 = A * ((A + 1.0f) + (A - 1.0f) * cosw0 + root) / a0;
-    f.b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cosw0) / a0;
-    f.b2 = A * ((A + 1.0f) + (A - 1.0f) * cosw0 - root) / a0;
-    f.a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cosw0) / a0;
-    f.a2 = ((A + 1.0f) - (A - 1.0f) * cosw0 - root) / a0;
+// unity well below. Slope 1, the steepest that neither overshoots nor dips.
+void DesignHighShelf(Biquad& f, double cornerHz, double gainDb, double sampleRate) {
+    const double A = std::pow(10.0, gainDb / 40.0);
+    const double w0 = 2.0 * kPi * cornerHz / sampleRate;
+    const double cs = std::cos(w0);
+    const double beta = std::sqrt(2.0 * A) * std::sin(w0);
+    f.Set(A * ((A + 1.0) + (A - 1.0) * cs + beta),
+          -2.0 * A * ((A - 1.0) + (A + 1.0) * cs),
+          A * ((A + 1.0) + (A - 1.0) * cs - beta),
+          (A + 1.0) - (A - 1.0) * cs + beta,
+          2.0 * ((A - 1.0) - (A + 1.0) * cs),
+          (A + 1.0) - (A - 1.0) * cs - beta);
 }
 
-struct Lift {
-    Biquad peak, shelf;
-    int   designed = -1;   // the choice the filters are designed for
-    float guard = 1.0f;
+// ---------------------------------------------------------------------------
+// The speaker profile
+// ---------------------------------------------------------------------------
+//
+// Measured on 2027-01-01 with the receiver's calibration microphone: a 20 Hz
+// to 20 kHz sweep through each of the seven speakers alone, two takes at each
+// of three microphone positions (the seat, and a hand's width either side of
+// it), with the receiver's own room equaliser running, as it always is. The
+// takes repeat within half a decibel. The three positions differ by as much
+// as 5 dB in single third-octave bands, which is reflections moving with the
+// microphone, so the profile is designed from their mean and only corrects
+// what is broad and what the positions agree on. If the receiver's
+// calibration is ever run again, or its equaliser switched off, all of this
+// has to be measured again.
+//
+// The target is the tone of the two surrounds, which have a clear path to the
+// seat, drawn as a smooth line: level to 1.6 kHz, then falling gently to
+// -6.5 dB at 16 kHz. Each speaker is brought towards it from its own
+// crossover upwards (fronts 80 Hz, centre and surrounds 160 Hz, heights
+// 120 Hz); below that its sound comes from the subwoofer.
+//
+// What the measurements showed, and what each filter is for:
+//
+//   Front left and right stand behind the monitors. Both ring at 160 Hz
+//   (left 9.6 dB over its own mid level, right 6.4), are hollow between 1.3
+//   and 2.5 kHz at slightly different frequencies, and fall to -14 dB at
+//   16 kHz. The 160 Hz cut here replaces one that used to be applied to
+//   everything: the centre and the surrounds never had that peak.
+//   Centre, close behind the main monitor: 5 dB hollow at 2 to 2.5 kHz,
+//   5 dB proud at 1.3 kHz, -13 to -16 dB above 12 kHz.
+//   Surround left: 3 dB hollow at 400 to 500 Hz, 3.5 dB proud at 1 kHz,
+//   and the only speaker that does not fall away at 16 kHz.
+//   Surround right: close to the target but for a hole 8 dB deep at 200 Hz,
+//   which is a cancellation and is left alone: no filter fills one.
+//   Heights (up-firing, on the fronts): the same 160 Hz ring as the fronts
+//   beneath them, and 8 to 11 dB brighter than the target above 8 kHz. They
+//   are heard partly by way of the ceiling, so they get the bass cut and a
+//   treble shelf of about half the measured excess, and nothing finer.
+//
+// Boosts are held to 5 dB, and to 4 dB from 8 kHz up. The trims bring the
+// five ear-level speakers' corrected 300 Hz to 3 kHz level to the quietest
+// one's; the heights' level is left to MagicSpatial's Heights dial.
+//
+// Medium is the profile as written. The other choices scale every gain and
+// trim in dB by kProfileScale, so Low is half of it and High half as much
+// again. Dial encoding is choice / 3.
+//
+// A boost lands on samples that may already be at full scale, and
+// MagicSpatial's output stage rounds off anything above 0.9. So whatever the
+// profile changes is held back, sample by sample, by whatever keeps the
+// result under kCeiling, and let back in over kGuardMs. What the speaker
+// would have played without the profile is never turned down by the guard.
 
-    void Process(const LiftSpec& spec, int choice, float sampleRate, float* buf, uint32_t frames) {
+struct Band {
+    enum Kind { Peak, HighShelf } kind;
+    double hz, q, db;   // q is unused for a shelf
+};
+constexpr int kMaxBands = 5;
+struct SpeakerSpec {
+    double trimDb;
+    int    count;
+    Band   bands[kMaxBands];
+};
+
+constexpr SpeakerSpec kFrontLeft = {0.0, 4, {
+    {Band::Peak, 165.0, 3.0, -8.0}, {Band::Peak, 930.0, 2.0, -2.0},
+    {Band::Peak, 1860.0, 2.0, 3.0}, {Band::HighShelf, 11250.0, 0.0, 4.0}}};
+constexpr SpeakerSpec kFrontRight = {-0.6, 5, {
+    {Band::Peak, 165.0, 3.4, -3.3}, {Band::Peak, 590.0, 1.8, -3.0}, {Band::Peak, 1270.0, 2.0, 2.0},
+    {Band::Peak, 1800.0, 2.0, 2.6}, {Band::HighShelf, 12500.0, 0.0, 4.0}}};
+constexpr SpeakerSpec kCentre = {-0.85, 5, {
+    {Band::Peak, 415.0, 2.0, -1.6}, {Band::Peak, 1320.0, 2.0, -2.7}, {Band::Peak, 2350.0, 2.0, 4.9},
+    {Band::Peak, 5700.0, 1.3, -2.8}, {Band::HighShelf, 8200.0, 0.0, 4.0}}};
+constexpr SpeakerSpec kSurroundLeft = {-1.2, 3, {
+    {Band::Peak, 433.0, 2.0, 4.7}, {Band::Peak, 970.0, 1.0, -2.2}, {Band::HighShelf, 13500.0, 0.0, -4.25}}};
+constexpr SpeakerSpec kSurroundRight = {-1.2, 2, {
+    {Band::Peak, 6150.0, 1.6, 1.7}, {Band::HighShelf, 14600.0, 0.0, 4.0}}};
+constexpr SpeakerSpec kHeightLeft = {0.0, 2, {
+    {Band::Peak, 168.0, 2.8, -7.5}, {Band::HighShelf, 6000.0, 0.0, -5.0}}};
+constexpr SpeakerSpec kHeightRight = {0.0, 2, {
+    {Band::Peak, 150.0, 3.4, -7.0}, {Band::HighShelf, 6000.0, 0.0, -5.0}}};
+
+constexpr int   kProfileChoices = 4;
+constexpr double kProfileScale[kProfileChoices] = {0.0, 0.5, 1.0, 1.5};
+const char* const kProfileNames[kProfileChoices] = {"Off", "Low", "Medium", "High"};
+constexpr float kCeiling = 0.9f;
+constexpr float kGuardMs = 5.0f;
+
+// The dials, one per group of speakers. Global, because they are set on the
+// VST face and read on the module face, which MagicSpatial drives. Medium
+// until a VST instance says otherwise.
+enum Group { kGroupFront, kGroupCentre, kGroupSurround, kGroupHeight, kNumGroups };
+std::atomic<float> g_paramGroup[kNumGroups] = {
+    {2.0f / 3.0f}, {2.0f / 3.0f}, {2.0f / 3.0f}, {2.0f / 3.0f}};
+
+int ProfileChoice(Group group) {
+    const float v = g_paramGroup[group].load(std::memory_order_relaxed);
+    return std::clamp(static_cast<int>(v * 3.0f + 0.5f), 0, kProfileChoices - 1);
+}
+
+// Which profile and which dial a feed takes, by MagicSpatial's channel index.
+// This rig has no back surrounds and no top-back pair: the renderer plays
+// those feeds from the surrounds and the top-front pair, so they take those
+// speakers' profiles.
+constexpr int kNumFeeds = 12;
+struct FeedMap { const SpeakerSpec* spec; Group group; };
+constexpr FeedMap kFeeds[kNumFeeds] = {
+    {&kFrontLeft, kGroupFront},       {&kFrontRight, kGroupFront},       // 0, 1  front
+    {&kCentre, kGroupCentre},         {nullptr, kGroupFront},            // 2 centre, 3 subwoofer
+    {&kSurroundLeft, kGroupSurround}, {&kSurroundRight, kGroupSurround}, // 4, 5  side
+    {&kSurroundLeft, kGroupSurround}, {&kSurroundRight, kGroupSurround}, // 6, 7  back
+    {&kHeightLeft, kGroupHeight},     {&kHeightRight, kGroupHeight},     // 8, 9  top front
+    {&kHeightLeft, kGroupHeight},     {&kHeightRight, kGroupHeight},     // 10, 11 top back
+};
+
+struct FeedEq {
+    Biquad bands[kMaxBands];
+    double trim = 1.0;
+    int    designed = -1;   // the choice the filters are designed for
+    float  guard = 1.0f;
+
+    void Process(const SpeakerSpec& spec, int choice, float sampleRate, float* buf, uint32_t frames) {
         if (choice != designed) {
-            const float scale = kLiftScale[choice];
-            DesignPeaking(peak, spec.peakHz, spec.peakQ, spec.peakDb * scale, sampleRate);
-            DesignHighShelf(shelf, spec.shelfHz, spec.shelfDb * scale, sampleRate);
+            const double scale = kProfileScale[choice];
+            for (int b = 0; b < spec.count; ++b) {
+                const Band& band = spec.bands[b];
+                if (band.kind == Band::Peak) DesignPeaking(bands[b], band.hz, band.q, band.db * scale, sampleRate);
+                else                         DesignHighShelf(bands[b], band.hz, band.db * scale, sampleRate);
+            }
+            trim = std::pow(10.0, spec.trimDb * scale / 20.0);
             designed = choice;
         }
         const float recover = 1.0f - std::exp(-1.0f / (kGuardMs * 0.001f * sampleRate));
         for (uint32_t i = 0; i < frames; ++i) {
             const float x = buf[i];
-            const float lifted = shelf.Tick(peak.Tick(x));
+            double y = x;
+            for (int b = 0; b < spec.count; ++b) y = bands[b].Tick(y);
             if (choice == 0) continue;   // the filters still run, so switching on does not click
-            const float add = lifted - x;
+            const float add = static_cast<float>(y * trim) - x;
             guard += recover * (1.0f - guard);
             const float over = std::fabs(x + add * guard) - kCeiling;
-            if (over > 0.0f && std::fabs(add) > 1e-9f) {
-                // The most of the added part that fits under the ceiling, or
-                // none of it where the signal is over the ceiling by itself.
+            if (over > 0.0f && std::fabs(add) > 1e-9f && std::fabs(x + add) > std::fabs(x)) {
+                // The most of the change that fits under the ceiling, or none
+                // of it where the signal is over the ceiling by itself.
                 const float room = std::max(0.0f, kCeiling - std::fabs(x));
                 guard = std::min(guard, room / std::fabs(add));
             }
@@ -168,9 +257,8 @@ struct Lift {
 
 // The module's state for one MagicSpatial instance.
 struct Correction {
-    float sampleRate = 48000.0f;
-    Lift  front[2];
-    Lift  centre;
+    float  sampleRate = 48000.0f;
+    FeedEq feeds[kNumFeeds];
 };
 
 void* CorrectionCreate(float sampleRate) {
@@ -180,18 +268,10 @@ void* CorrectionCreate(float sampleRate) {
 }
 
 void CorrectionProcess(void* instance, int32_t speaker, float* samples, uint32_t frames) {
+    if (speaker < 0 || speaker >= kNumFeeds || !kFeeds[speaker].spec) return;
     auto* c = static_cast<Correction*>(instance);
-    switch (speaker) {
-    case 0:
-    case 1:
-        c->front[speaker].Process(kFrontLift, LiftChoice(g_paramFront), c->sampleRate, samples, frames);
-        break;
-    case 2:
-        c->centre.Process(kCentreLift, LiftChoice(g_paramCentre), c->sampleRate, samples, frames);
-        break;
-    default:
-        break;
-    }
+    c->feeds[speaker].Process(*kFeeds[speaker].spec, ProfileChoice(kFeeds[speaker].group),
+                              c->sampleRate, samples, frames);
 }
 
 void CorrectionDestroy(void* instance) {
@@ -206,88 +286,54 @@ const MagicSpatialSpeakerCorrection kCorrectionTable = {
 // ---------------------------------------------------------------------------
 //
 // Measured with the receiver's omnidirectional calibration microphone at the
-// seat, with the receiver's subwoofer distance set to 0.3 m: the response is
-// level within 1.5 dB above 180 Hz and the bass is neutral, but for a hollow
-// of 6 to 8 dB from 105 to 120 Hz and a peak of 7 dB at 150 Hz. Neutral is
-// leaner than the owner likes, so a shelf lifts the whole low end to taste,
-// one peak fills the hollow and one cut takes the 150 Hz peak down. The
-// preamp makes the headroom the shelf and the fill need, and stays in force
-// when the voicing is switched off so that the level does not jump.
+// seat, with the receiver's subwoofer distance set to 0.3 m: the bass is
+// neutral, which is leaner than the owner likes, and every speaker's sweep
+// shows the same shallow hollow around 100 Hz, where the subwoofer and the
+// room are the common part. So a shelf lifts the whole low end to taste and
+// one peak fills the hollow, on everything that passes. The preamp makes the
+// headroom they need, and stays in force when the voicing is switched off so
+// that the level does not jump.
 //
 // These were Equalizer APO filters before they lived here:
 //     Preamp: -7 dB
 //     Filter: ON LS Fc 120 Hz Gain 5 dB
 //     Filter: ON PK Fc 110 Hz Gain 4 dB Q 2.5
-//     Filter: ON PK Fc 152 Hz Gain -5 dB Q 4
-// and the designs below are Equalizer APO's own (its LS is a shelf of slope
-// 0.9 centred on Fc), checked sample for sample against its output.
+// and the designs are Equalizer APO's own (its LS is a shelf of slope 0.9
+// centred on Fc), checked sample for sample against its output. A third
+// filter, a cut at 152 Hz, stood here until the speakers were measured one at
+// a time: the peak it answered belongs to the fronts and the heights alone,
+// and is now cut in their profiles.
 
 constexpr double kPreampDb = -7.0;
 constexpr double kBassShelfHz = 120.0, kBassShelfDb = 5.0, kBassShelfSlope = 0.9;
 constexpr double kBassFillHz = 110.0, kBassFillDb = 4.0, kBassFillQ = 2.5;
-constexpr double kBassCutHz = 152.0, kBassCutDb = -5.0, kBassCutQ = 4.0;
-
-// Double precision: at these frequencies a single-precision biquad's state
-// carries audible rounding noise.
-struct BiquadD {
-    double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
-    double z1 = 0.0, z2 = 0.0;
-    double Tick(double x) {
-        const double y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
-    }
-    void Set(double nb0, double nb1, double nb2, double na0, double na1, double na2) {
-        b0 = nb0 / na0; b1 = nb1 / na0; b2 = nb2 / na0;
-        a1 = na1 / na0; a2 = na2 / na0;
-    }
-};
-
-void DesignPeakingD(BiquadD& f, double centreHz, double q, double gainDb, double sampleRate) {
-    const double A = std::pow(10.0, gainDb / 40.0);
-    const double w0 = 2.0 * kPi * centreHz / sampleRate;
-    const double alpha = std::sin(w0) / (2.0 * q);
-    const double cs = std::cos(w0);
-    f.Set(1.0 + alpha * A, -2.0 * cs, 1.0 - alpha * A,
-          1.0 + alpha / A, -2.0 * cs, 1.0 - alpha / A);
-}
-
-void DesignLowShelfD(BiquadD& f, double centreHz, double slope, double gainDb, double sampleRate) {
-    const double A = std::pow(10.0, gainDb / 40.0);
-    const double w0 = 2.0 * kPi * centreHz / sampleRate;
-    const double sn = std::sin(w0), cs = std::cos(w0);
-    const double alpha = sn / 2.0 * std::sqrt((A + 1.0 / A) * (1.0 / slope - 1.0) + 2.0);
-    const double beta = 2.0 * std::sqrt(A) * alpha;
-    f.Set(A * ((A + 1.0) - (A - 1.0) * cs + beta),
-          2.0 * A * ((A - 1.0) - (A + 1.0) * cs),
-          A * ((A + 1.0) - (A - 1.0) * cs - beta),
-          (A + 1.0) + (A - 1.0) * cs + beta,
-          -2.0 * ((A - 1.0) + (A + 1.0) * cs),
-          (A + 1.0) + (A - 1.0) * cs - beta);
-}
 
 struct BassVoicing {
-    BiquadD shelf, fill, cut;
+    Biquad shelf, fill;
     void Design(double sampleRate) {
-        DesignLowShelfD(shelf, kBassShelfHz, kBassShelfSlope, kBassShelfDb, sampleRate);
-        DesignPeakingD(fill, kBassFillHz, kBassFillQ, kBassFillDb, sampleRate);
-        DesignPeakingD(cut, kBassCutHz, kBassCutQ, kBassCutDb, sampleRate);
+        DesignLowShelf(shelf, kBassShelfHz, kBassShelfSlope, kBassShelfDb, sampleRate);
+        DesignPeaking(fill, kBassFillHz, kBassFillQ, kBassFillDb, sampleRate);
     }
-    double Tick(double x) { return cut.Tick(fill.Tick(shelf.Tick(x))); }
+    double Tick(double x) { return fill.Tick(shelf.Tick(x)); }
 };
 
 // ---------------------------------------------------------------------------
 // The VST face
 // ---------------------------------------------------------------------------
 
-enum Param { kParamFront = 0, kParamCentre = 1, kParamBass = 2, kNumParams = 3 };
+// FrontEQ, CentreEQ and BassEQ keep the indices and names they have always
+// had, so an existing Equalizer APO line still means what it meant.
+enum Param { kParamFront = 0, kParamCentre = 1, kParamBass = 2, kParamSurround = 3, kParamHeight = 4, kNumParams = 5 };
+constexpr Group kParamGroup[kNumParams] = {kGroupFront, kGroupCentre, kNumGroups, kGroupSurround, kGroupHeight};
+const char* const kParamNames[kNumParams] = {"FrontEQ", "CentreEQ", "BassEQ", "SurrEQ", "HeightEQ"};
 constexpr int kNumChannels = 12;   // as MagicSpatial: every channel the host has passes through
 
 enum EditorCtrlID {
-    ID_FRONT_COMBO  = 2001,
-    ID_CENTRE_COMBO = 2002,
-    ID_BASS_COMBO   = 2003,
+    ID_FRONT_COMBO    = 2001,
+    ID_CENTRE_COMBO   = 2002,
+    ID_BASS_COMBO     = 2003,
+    ID_SURROUND_COMBO = 2004,
+    ID_HEIGHT_COMBO   = 2005,
 };
 
 class OwnerCorrectionVst {
@@ -308,7 +354,7 @@ private:
 
     AEffect m_effect{};
     audioMasterCallback m_host;
-    ERect m_editorRect{0, 0, 140, 370};   // top, left, bottom, right
+    ERect m_editorRect{0, 0, 200, 370};   // top, left, bottom, right
     HWND  m_editorHwnd = nullptr;
 
     float m_sampleRate = 48000.0f;
@@ -327,9 +373,11 @@ LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             const int sel = static_cast<int>(
                 SendMessageW(reinterpret_cast<HWND>(lParam), CB_GETCURSEL, 0, 0));
             switch (LOWORD(wParam)) {
-            case ID_FRONT_COMBO:  g_paramFront.store(static_cast<float>(sel) / 3.0f); break;
-            case ID_CENTRE_COMBO: g_paramCentre.store(static_cast<float>(sel) / 3.0f); break;
-            case ID_BASS_COMBO:   plugin->m_paramBass = (sel == 0) ? 0.0f : 1.0f; break;
+            case ID_FRONT_COMBO:    g_paramGroup[kGroupFront].store(static_cast<float>(sel) / 3.0f); break;
+            case ID_CENTRE_COMBO:   g_paramGroup[kGroupCentre].store(static_cast<float>(sel) / 3.0f); break;
+            case ID_SURROUND_COMBO: g_paramGroup[kGroupSurround].store(static_cast<float>(sel) / 3.0f); break;
+            case ID_HEIGHT_COMBO:   g_paramGroup[kGroupHeight].store(static_cast<float>(sel) / 3.0f); break;
+            case ID_BASS_COMBO:     plugin->m_paramBass = (sel == 0) ? 0.0f : 1.0f; break;
             }
         }
         return 0;
@@ -399,20 +447,14 @@ OwnerCorrectionVst::OwnerCorrectionVst(audioMasterCallback host) : m_host(host) 
 
 void OwnerCorrectionVst::SetParameter(VstInt32 index, float value) {
     value = std::clamp(value, 0.0f, 1.0f);
-    switch (index) {
-    case kParamFront:  g_paramFront.store(value); break;
-    case kParamCentre: g_paramCentre.store(value); break;
-    case kParamBass:   m_paramBass = value; break;
-    }
+    if (index < 0 || index >= kNumParams) return;
+    if (index == kParamBass) m_paramBass = value;
+    else g_paramGroup[kParamGroup[index]].store(value);
 }
 
 float OwnerCorrectionVst::GetParameter(VstInt32 index) const {
-    switch (index) {
-    case kParamFront:  return g_paramFront.load();
-    case kParamCentre: return g_paramCentre.load();
-    case kParamBass:   return m_paramBass;
-    default:           return 0.0f;
-    }
+    if (index < 0 || index >= kNumParams) return 0.0f;
+    return index == kParamBass ? m_paramBass : g_paramGroup[kParamGroup[index]].load();
 }
 
 void OwnerCorrectionVst::ProcessReplacing(float** inputs, float** outputs, VstInt32 frames) {
@@ -421,11 +463,14 @@ void OwnerCorrectionVst::ProcessReplacing(float** inputs, float** outputs, VstIn
     // filter state decaying through the subnormal range stalls the thread.
     _mm_setcsr(_mm_getcsr() | 0x8040u);
 
-    const int key = LiftChoice(g_paramFront) | (LiftChoice(g_paramCentre) << 4) | ((BassOn() ? 1 : 0) << 8);
+    const int key = ProfileChoice(kGroupFront) | (ProfileChoice(kGroupCentre) << 4)
+                  | (ProfileChoice(kGroupSurround) << 8) | (ProfileChoice(kGroupHeight) << 12)
+                  | ((BassOn() ? 1 : 0) << 16);
     if (key != m_loggedKey) {
         m_loggedKey = key;
-        LogMsg("owner speaker correction: FrontEQ=%s CentreEQ=%s BassEQ=%s\n",
-               kLiftNames[LiftChoice(g_paramFront)], kLiftNames[LiftChoice(g_paramCentre)],
+        LogMsg("owner speaker correction: FrontEQ=%s CentreEQ=%s SurrEQ=%s HeightEQ=%s BassEQ=%s\n",
+               kProfileNames[ProfileChoice(kGroupFront)], kProfileNames[ProfileChoice(kGroupCentre)],
+               kProfileNames[ProfileChoice(kGroupSurround)], kProfileNames[ProfileChoice(kGroupHeight)],
                BassOn() ? "On" : "Off");
     }
 
@@ -486,8 +531,10 @@ void OwnerCorrectionVst::OpenEditor(HWND parent) {
         y += 30;
     };
     static const char* const kOffOn[2] = {"Off", "On"};
-    addCombo(L"Front lift:", ID_FRONT_COMBO, kLiftNames, kLiftChoices, LiftChoice(g_paramFront));
-    addCombo(L"Centre lift:", ID_CENTRE_COMBO, kLiftNames, kLiftChoices, LiftChoice(g_paramCentre));
+    addCombo(L"Fronts:", ID_FRONT_COMBO, kProfileNames, kProfileChoices, ProfileChoice(kGroupFront));
+    addCombo(L"Centre:", ID_CENTRE_COMBO, kProfileNames, kProfileChoices, ProfileChoice(kGroupCentre));
+    addCombo(L"Surrounds:", ID_SURROUND_COMBO, kProfileNames, kProfileChoices, ProfileChoice(kGroupSurround));
+    addCombo(L"Heights:", ID_HEIGHT_COMBO, kProfileNames, kProfileChoices, ProfileChoice(kGroupHeight));
     addCombo(L"Bass voicing:", ID_BASS_COMBO, kOffOn, 2, BassOn() ? 1 : 0);
 }
 
@@ -543,11 +590,7 @@ VstIntPtr OwnerCorrectionVst::Dispatcher(VstInt32 opcode, VstInt32 index, VstInt
     case effGetParamName:
         if (ptr) {
             char* buf = static_cast<char*>(ptr);
-            switch (index) {
-            case kParamFront:  CopyParamString(buf, "FrontEQ"); break;
-            case kParamCentre: CopyParamString(buf, "CentreEQ"); break;
-            case kParamBass:   CopyParamString(buf, "BassEQ"); break;
-            }
+            if (index >= 0 && index < kNumParams) CopyParamString(buf, kParamNames[index]);
         }
         return 0;
 
@@ -558,11 +601,9 @@ VstIntPtr OwnerCorrectionVst::Dispatcher(VstInt32 opcode, VstInt32 index, VstInt
     case effGetParamDisplay:
         if (ptr) {
             char* buf = static_cast<char*>(ptr);
-            switch (index) {
-            case kParamFront:  CopyParamString(buf, kLiftNames[LiftChoice(g_paramFront)]); break;
-            case kParamCentre: CopyParamString(buf, kLiftNames[LiftChoice(g_paramCentre)]); break;
-            case kParamBass:   CopyParamString(buf, BassOn() ? "On" : "Off"); break;
-            }
+            if (index == kParamBass) CopyParamString(buf, BassOn() ? "On" : "Off");
+            else if (index >= 0 && index < kNumParams)
+                CopyParamString(buf, kProfileNames[ProfileChoice(kParamGroup[index])]);
         }
         return 0;
 
