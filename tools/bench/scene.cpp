@@ -2,7 +2,7 @@
 // Part 1 (always): a synthetic mix whose ingredients are known - a centred voice, centred drum hits, a plucked lead
 // panned left, and unrelated left/right reverberation - so each ingredient can be traced into every speaker feed. Part
 // 2 (if a WAV is given): the real track - level of each group, how much the heights are ducked, and peak levels.
-// Index and value pairs after the WAV set plugin parameters for both parts, for example 13 0.6667 for RearLead = 2 ms.
+// Index and value pairs after the WAV set plugin parameters for both parts, for example 11 0.6667 for RearLead = 2 ms.
 #include "vst/MagicSpatialVst.h"
 #include <algorithm>
 #include <cmath>

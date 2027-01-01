@@ -16,6 +16,7 @@
 #include "processing/FeedbackDiffuser.h"
 #include "processing/Biquad.h"
 #include "audio/SpatialObjectWriter.h"
+#include "core/SpeakerCorrection.h"
 #include "core/Types.h"
 
 namespace MagicSpatial {
@@ -47,15 +48,12 @@ enum class SpeakerLayout {
 //   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
 //   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
 //  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
-//  11 - FrontEQ:  Off / Low / Medium / High fixed lift for front speakers that stand behind monitors
-//  12 - CentreEQ: Off / Low / Medium / High fixed lift for a centre speaker that stands behind a monitor
-//                 (both lifts apply to the stereo upmix and to a multichannel source's own channels)
-//  13 - RearLead: Off / 1 / 2 / 3 ms by which the surrounds' ambience sounds ahead of everything else
+//  11 - RearLead: Off / 1 / 2 / 3 ms by which the surrounds' ambience sounds ahead of everything else
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 14;
+    static constexpr int kNumParams  = 12;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -93,8 +91,8 @@ private:
 
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
-    // to the volume slider (eleven 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 490, 370};
+    // to the volume slider (twelve 30-pixel rows from y = 10, then label and slider).
+    ERect m_editorRect{0, 0, 430, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -209,59 +207,6 @@ private:
     float m_clarityGuard[3] = {1.0f, 1.0f, 1.0f};
     void ApplyClarity(int which, float* buf, uint32_t frames);
 
-    // Front lift: a fixed correction for front speakers that stand behind the
-    // listener's monitors. Measured at the seat, one speaker at a time, both
-    // fronts read 4 to 7 dB under the surrounds from 1.3 to 2.5 kHz and fell
-    // away above 10 kHz, while the surrounds, which have a clear path, did
-    // neither; so the wash sounded brighter than the stage it extends. The
-    // peak returns most of the presence band and the shelf part of the top
-    // octave, each deliberately a little short of the measured gap. The
-    // correction belongs to the speakers, not to the upmix, so a multichannel
-    // source's own front channels take it as well as the stereo upmix's
-    // fronts. The added part is held under kClarityCeiling in the same way as
-    // Clarity's, for the same reason.
-    //
-    // Medium is the measured correction: kFrontLiftPeakDb and
-    // kFrontLiftShelfDb as written. The other choices scale both by
-    // kFrontLiftScale, so Low is half of it and High half as much again.
-    // Combo encoding is sel / 3.
-    static constexpr int   kFrontLiftCount = 4;
-    static constexpr float kFrontLiftScale[kFrontLiftCount] = {0.0f, 0.5f, 1.0f, 1.5f};
-    static constexpr float kFrontLiftPeakHz  = 1750.0f;
-    static constexpr float kFrontLiftPeakQ   = 1.4f;
-    static constexpr float kFrontLiftPeakDb  = 4.0f;
-    static constexpr float kFrontLiftShelfHz = 12000.0f;
-    static constexpr float kFrontLiftShelfDb = 3.0f;
-    float m_paramFrontLift = 2.0f / 3.0f;  // Medium
-    int   FrontLiftIndex() const;
-    int   m_frontLiftApplied = -1;    // the choice the filters are designed for
-    BiquadFilter m_frontLift[2][2];   // [left/right][peak, shelf]
-    std::vector<float> m_sFrontLift;
-    float m_frontLiftGuard[2] = {1.0f, 1.0f};
-    void ApplyFrontLift(int which, float* buf, uint32_t frames);
-
-    // Centre lift: the same kind of correction for a centre speaker that
-    // stands close behind a monitor. Measured against the two surrounds, which
-    // are the same model with a clear path: level with them from 3 to 8 kHz,
-    // about 4 dB under them at 2 to 2.5 kHz and 5 to 7 dB under above 12 kHz.
-    // The hollow is narrower than the fronts' and sits higher, so the peak is
-    // narrower too; the band either side of it reads at or above the
-    // surrounds and is left alone. Like the front lift it is applied to a
-    // multichannel source's own channel as well as to the stereo upmix's
-    // centre; that channel is where a film or a game puts its speech, and the
-    // upmix's centre is only a small part of what it plays.
-    // Choices and encoding as for the front lift.
-    static constexpr float kCentreLiftPeakHz  = 2250.0f;
-    static constexpr float kCentreLiftPeakQ   = 2.5f;
-    static constexpr float kCentreLiftPeakDb  = 4.0f;
-    static constexpr float kCentreLiftShelfHz = 12500.0f;
-    static constexpr float kCentreLiftShelfDb = 4.5f;
-    float m_paramCentreLift = 2.0f / 3.0f;  // Medium
-    int   CentreLiftIndex() const;
-    int   m_centreLiftApplied = -1;
-    BiquadFilter m_centreLift[2];     // [peak, shelf]
-    float m_centreLiftGuard = 1.0f;
-
     // Rear lead: when two speakers play related sound a few milliseconds
     // apart, the ear places the whole of it at the one that sounds first and
     // hears the other only as added level (the precedence effect). The
@@ -317,9 +262,14 @@ private:
     LeadDelay m_leadLow[4];                                  // the surrounds' ambience below the split
     BiquadFilter m_leadLp[4][2], m_leadHp[4][2];             // the split, per surround object
     std::vector<float> m_sLead, m_sLeadLow;
-    void ApplyCentreLift(float* buf, uint32_t frames);
-    void UpdateSpeakerLifts();
-    void ApplyLift(BiquadFilter* pair, float& guard, bool on, float* buf, uint32_t frames);
+
+    // Correction for the listener's own front and centre speakers, if a
+    // module for it is installed beside the plugin; otherwise nothing. See
+    // core/SpeakerCorrectionApi.h. It belongs to the speakers, not to the
+    // upmix, so a multichannel source's own front three channels pass through
+    // it as well as the stereo upmix's, and in the upmix it comes before
+    // Clarity.
+    SpeakerCorrection m_speakerCorrection;
 
     // A listening aid, not a voicing: plays the stereo upmix with one group
     // of speakers silenced, or with one group alone, so a fault heard in the

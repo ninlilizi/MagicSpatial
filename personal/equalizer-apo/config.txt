@@ -1,0 +1,4 @@
+# PERSONAL: the repository owner's Equalizer APO configuration. Not part of MagicSpatial.
+# See ..\README.md. Both DLLs must be loaded from the same folder.
+VSTPlugin: Library D:\Dev\Personal-Repos\MagicSpatial\build\Release\MagicSpatial.SpeakerCorrection.dll FrontEQ 0.666667 CentreEQ 0.666667 BassEQ 1
+VSTPlugin: Library D:\Dev\Personal-Repos\MagicSpatial\build\Release\MagicSpatial.dll Mode 0 Speakers 0.3 Surround 1 Volume 0.5 LfeCut 0.2 SubLevel 0.666667 BassMgmt 1 Heights 0.5 Rears 0.5 Monitor 0 Clarity 0.333333 RearLead 0.666667

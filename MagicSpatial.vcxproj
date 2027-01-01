@@ -115,6 +115,8 @@
   <ItemGroup>
     <ClInclude Include="src\core\Types.h" />
     <ClInclude Include="src\core\Log.h" />
+    <ClInclude Include="src\core\SpeakerCorrection.h" />
+    <ClInclude Include="src\core\SpeakerCorrectionApi.h" />
     <ClInclude Include="src\audio\SpatialObjectWriter.h" />
     <ClCompile Include="src\audio\SpatialObjectWriter.cpp" />
     <ClInclude Include="src\vst\VstDefs.h" />

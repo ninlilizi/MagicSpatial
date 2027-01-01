@@ -64,6 +64,12 @@ Requires Visual Studio 2025 (v145 toolset). No external dependencies.
 Open MagicSpatial.sln, select Release | x64, Build. Output: build\Release\MagicSpatial.dll
 ```
 
+## Speaker correction
+
+The plugin applies no equalisation for particular speakers. If yours need some on the fronts or the centre alone, it can be supplied as a separate module that the plugin loads from its own folder; see "Speaker correction module" in [DESIGN.md](DESIGN.md).
+
+`personal/` is not part of the plugin. It holds the author's corrections for the author's own room and is of no use elsewhere.
+
 ## Measuring
 
 `tools/` holds a bench that runs the plugin's own code on a WAV with no audio device, and microphone tests for echo, speaker timing and bass level. See [tools/README.md](tools/README.md).

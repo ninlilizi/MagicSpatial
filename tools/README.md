@@ -28,7 +28,7 @@ Takes stereo PCM WAVs at any sample rate and prints, for the plugin as it stands
 
 `build/TimingTest/bands.exe <wav> [seconds] [<param index> <value> ...]` runs the band chart alone and can set plugin parameters, for example `6 0` for BassMgmt = Plugin.
 
-`build/TimingTest/scene.exe <wav> [<param index> <value> ...]` sets parameters the same way for the scene and the track figures, for example `13 0.6667` for RearLead = 2 ms.
+`build/TimingTest/scene.exe <wav> [<param index> <value> ...]` sets parameters the same way for the scene and the track figures, for example `11 0.6667` for RearLead = 2 ms.
 
 To measure a change without editing the source:
 

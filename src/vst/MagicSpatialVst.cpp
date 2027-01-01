@@ -30,9 +30,7 @@ enum EditorCtrlID {
     ID_REARS_COMBO        = 1011,
     ID_MONITOR_COMBO      = 1012,
     ID_CLARITY_COMBO      = 1013,
-    ID_FRONT_LIFT_COMBO   = 1014,
-    ID_CENTRE_LIFT_COMBO  = 1015,
-    ID_REAR_LEAD_COMBO    = 1016,
+    ID_REAR_LEAD_COMBO    = 1014,
 };
 
 // Monitor choices: the name shown in the editor, the 8-character form a host
@@ -124,12 +122,6 @@ static LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             else if (id == ID_CLARITY_COMBO) {
                 plugin->m_paramClarity = static_cast<float>(sel) / 3.0f;
             }
-            else if (id == ID_FRONT_LIFT_COMBO) {
-                plugin->m_paramFrontLift = static_cast<float>(sel) / 3.0f;
-            }
-            else if (id == ID_CENTRE_LIFT_COMBO) {
-                plugin->m_paramCentreLift = static_cast<float>(sel) / 3.0f;
-            }
             else if (id == ID_REAR_LEAD_COMBO) {
                 plugin->m_paramRearLead = static_cast<float>(sel) / 3.0f;
             }
@@ -219,6 +211,8 @@ static float VSTCALLBACK getParameterCallback(AEffect* effect, VstInt32 index) {
 MagicSpatialVst::MagicSpatialVst(audioMasterCallback hostCallback)
     : m_hostCallback(hostCallback)
 {
+    SpeakerCorrection::LoadModule();
+
     std::memset(&m_effect, 0, sizeof(m_effect));
 
     m_effect.magic            = kEffectMagic;
@@ -510,41 +504,6 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
         SendMessageW(clarityCombo, CB_SETCURSEL, ClarityIndex(), 0);
         y += 30;
 
-        // --- Front lift combo ---
-        // A fixed presence and top-octave lift for front speakers that stand
-        // behind the listener's monitors. Medium is the measured correction.
-        CreateWindowW(L"STATIC", L"Front lift:",
-            WS_CHILD | WS_VISIBLE | SS_LEFT,
-            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
-        HWND frontLiftCombo = CreateWindowW(L"COMBOBOX", L"",
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-            ctrlX, y, ctrlW, 140, hwnd,
-            reinterpret_cast<HMENU>(ID_FRONT_LIFT_COMBO), hInst, nullptr);
-        for (int i = 0; i < kFrontLiftCount; ++i) {
-            wchar_t txt[16];
-            swprintf(txt, 16, L"%hs", kClarityNames[i]);
-            SendMessageW(frontLiftCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
-        }
-        SendMessageW(frontLiftCombo, CB_SETCURSEL, FrontLiftIndex(), 0);
-        y += 30;
-
-        // --- Centre lift combo ---
-        // The same for a centre speaker that stands behind a monitor.
-        CreateWindowW(L"STATIC", L"Centre lift:",
-            WS_CHILD | WS_VISIBLE | SS_LEFT,
-            10, y + 2, labelW, 20, hwnd, nullptr, hInst, nullptr);
-        HWND centreLiftCombo = CreateWindowW(L"COMBOBOX", L"",
-            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-            ctrlX, y, ctrlW, 140, hwnd,
-            reinterpret_cast<HMENU>(ID_CENTRE_LIFT_COMBO), hInst, nullptr);
-        for (int i = 0; i < kFrontLiftCount; ++i) {
-            wchar_t txt[16];
-            swprintf(txt, 16, L"%hs", kClarityNames[i]);
-            SendMessageW(centreLiftCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(txt));
-        }
-        SendMessageW(centreLiftCombo, CB_SETCURSEL, CentreLiftIndex(), 0);
-        y += 30;
-
         // --- Rear lead combo ---
         // Lets the surrounds' ambience sound a little ahead of the fronts, so
         // that it is heard from the surrounds instead of merging into the front.
@@ -644,9 +603,7 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
             case 8: CopyParamString(buf, "Rears"); break;
             case 9: CopyParamString(buf, "Monitor"); break;
             case 10: CopyParamString(buf, "Clarity"); break;
-            case 11: CopyParamString(buf, "FrontEQ"); break;
-            case 12: CopyParamString(buf, "CentreEQ"); break;
-            case 13: CopyParamString(buf, "RearLead"); break;
+            case 11: CopyParamString(buf, "RearLead"); break;
             }
         }
         return 0;
@@ -709,12 +666,6 @@ VstIntPtr MagicSpatialVst::Dispatcher(VstInt32 opcode, VstInt32 index,
                 CopyParamString(buf, kClarityNames[ClarityIndex()]);
                 break;
             case 11:
-                CopyParamString(buf, kClarityNames[FrontLiftIndex()]);
-                break;
-            case 12:
-                CopyParamString(buf, kClarityNames[CentreLiftIndex()]);
-                break;
-            case 13:
                 CopyParamString(buf, kRearLeadNames[RearLeadIndex()]);
                 break;
             }
@@ -770,12 +721,6 @@ void MagicSpatialVst::SetParameter(VstInt32 index, float value) {
         m_paramClarity = value;
         break;
     case 11:
-        m_paramFrontLift = value;
-        break;
-    case 12:
-        m_paramCentreLift = value;
-        break;
-    case 13:
         m_paramRearLead = value;
         break;
     }
@@ -785,9 +730,7 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     const long long key = (static_cast<long long>(RearLevelIndex()) << 32)
                   | (static_cast<long long>(MonitorIndex()) << 36)
                   | (static_cast<long long>(ClarityIndex()) << 40)
-                  | (static_cast<long long>(FrontLiftIndex()) << 44)
-                  | (static_cast<long long>(CentreLiftIndex()) << 48)
-                  | (static_cast<long long>(RearLeadIndex()) << 52)
+                  | (static_cast<long long>(RearLeadIndex()) << 44)
                   | (LfeCutIndex() << 0) | (SubLevelIndex() << 4)
                   | ((ReceiverBassMgmt() ? 1 : 0) << 8)
                   | (static_cast<int>(m_paramMode * 4.0f + 0.5f) << 9)
@@ -798,12 +741,11 @@ void MagicSpatialVst::LogRenderState(InputLayout layout) {
     if (key != m_loggedParamKey) {
         m_loggedParamKey = key;
         LogMsg("params: Mode=%.2f Speakers=%.2f Surround=%s BassMgmt=%s LfeCut=%d Hz "
-               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s FrontEQ=%s CentreEQ=%s RearLead=%s Monitor=%s Volume=%.2f\n",
+               "SubLevel=%+d dB Heights=%+d dB Rears=%+.1f dB Clarity=%s RearLead=%s Monitor=%s Volume=%.2f\n",
                m_paramMode, m_paramSpeakers, m_paramSurroundPos >= 0.5f ? "Rear" : "Side",
                ReceiverBassMgmt() ? "Receiver" : "Plugin",
                static_cast<int>(LfeCutoffHz()), static_cast<int>(SubLevelDb()),
                static_cast<int>(HeightLevelDb()), RearLevelDb(), kClarityNames[ClarityIndex()],
-               kClarityNames[FrontLiftIndex()], kClarityNames[CentreLiftIndex()],
                kRearLeadNames[RearLeadIndex()], kMonitorNames[MonitorIndex()], m_paramMasterGain);
     }
     const int state = (m_spatialWriter.IsActive() ? 1 : 0) | (static_cast<int>(layout) << 1);
@@ -868,72 +810,9 @@ int MagicSpatialVst::ClarityIndex() const {
     return std::clamp(idx, 0, kClarityCount - 1);
 }
 
-int MagicSpatialVst::FrontLiftIndex() const {
-    int idx = static_cast<int>(m_paramFrontLift * 3.0f + 0.5f);
-    return std::clamp(idx, 0, kFrontLiftCount - 1);
-}
-
-int MagicSpatialVst::CentreLiftIndex() const {
-    int idx = static_cast<int>(m_paramCentreLift * 3.0f + 0.5f);
-    return std::clamp(idx, 0, kFrontLiftCount - 1);
-}
-
 int MagicSpatialVst::RearLeadIndex() const {
     int idx = static_cast<int>(m_paramRearLead * 3.0f + 0.5f);
     return std::clamp(idx, 0, kRearLeadCount - 1);
-}
-
-// Designs the front and centre lifts' filters for the present choices. Their
-// state is kept across a change, so turning a dial does not click.
-void MagicSpatialVst::UpdateSpeakerLifts() {
-    const int front = FrontLiftIndex();
-    if (front != m_frontLiftApplied) {
-        const float scale = kFrontLiftScale[front];
-        for (auto& side : m_frontLift) {
-            side[0].SetCoeffs(DesignPeaking(kFrontLiftPeakHz, kFrontLiftPeakQ, kFrontLiftPeakDb * scale, m_sampleRate));
-            side[1].SetCoeffs(DesignHighShelf(kFrontLiftShelfHz, kFrontLiftShelfDb * scale, m_sampleRate));
-        }
-        m_frontLiftApplied = front;
-    }
-    const int centre = CentreLiftIndex();
-    if (centre != m_centreLiftApplied) {
-        const float scale = kFrontLiftScale[centre];
-        m_centreLift[0].SetCoeffs(DesignPeaking(kCentreLiftPeakHz, kCentreLiftPeakQ, kCentreLiftPeakDb * scale, m_sampleRate));
-        m_centreLift[1].SetCoeffs(DesignHighShelf(kCentreLiftShelfHz, kCentreLiftShelfDb * scale, m_sampleRate));
-        m_centreLiftApplied = centre;
-    }
-}
-
-void MagicSpatialVst::ApplyFrontLift(int which, float* buf, uint32_t frames) {
-    ApplyLift(m_frontLift[which], m_frontLiftGuard[which], FrontLiftIndex() != 0, buf, frames);
-}
-
-void MagicSpatialVst::ApplyCentreLift(float* buf, uint32_t frames) {
-    ApplyLift(m_centreLift, m_centreLiftGuard, CentreLiftIndex() != 0, buf, frames);
-}
-
-// Applies a fixed speaker lift, a peak and a shelf, to buf. What the filters
-// add is held back, sample by sample, wherever the sum would pass
-// kClarityCeiling, and let back in over kClarityGuardMs; what the speaker
-// would have played without the lift is never turned down.
-void MagicSpatialVst::ApplyLift(BiquadFilter* pair, float& guardState, bool on, float* buf, uint32_t frames) {
-    pair[0].Process(buf, m_sFrontLift.data(), frames);
-    pair[1].Process(m_sFrontLift.data(), m_sFrontLift.data(), frames);
-    if (!on) return;   // the filters still run, so switching on does not click
-    const float recover = 1.0f - std::exp(-1.0f / (kClarityGuardMs * 0.001f * m_sampleRate));
-    float guard = guardState;
-    for (uint32_t i = 0; i < frames; ++i) {
-        const float x = buf[i];
-        const float add = m_sFrontLift[i] - x;
-        guard += recover * (1.0f - guard);
-        const float over = std::fabs(x + add * guard) - kClarityCeiling;
-        if (over > 0.0f && std::fabs(add) > 1e-9f) {
-            const float room = std::max(0.0f, kClarityCeiling - std::fabs(x));
-            guard = std::min(guard, room / std::fabs(add));
-        }
-        buf[i] = x + add * guard;
-    }
-    guardState = guard;
 }
 
 // Adds the presence band of buf back to it, scaled by the lift already worked
@@ -979,9 +858,7 @@ float MagicSpatialVst::GetParameter(VstInt32 index) {
     case 8: return m_paramRears;
     case 9: return m_paramMonitor;
     case 10: return m_paramClarity;
-    case 11: return m_paramFrontLift;
-    case 12: return m_paramCentreLift;
-    case 13: return m_paramRearLead;
+    case 11: return m_paramRearLead;
     default: return 0.0f;
     }
 }
@@ -1363,12 +1240,7 @@ void MagicSpatialVst::InitSpatialDsp() {
     m_sClarityGain.resize(maxFrames); m_sClarityBand.resize(maxFrames);
     m_clarityHold = m_clarityEnv = 0.0f;
     for (float& g : m_clarityGuard) g = 1.0f;
-    for (auto& side : m_frontLift) { side[0].Reset(); side[1].Reset(); }
-    for (auto& f : m_centreLift) f.Reset();
-    m_frontLiftApplied = m_centreLiftApplied = -1;   // forces a design on the first block
-    m_centreLiftGuard = 1.0f;
-    m_sFrontLift.resize(maxFrames);
-    for (float& g : m_frontLiftGuard) g = 1.0f;
+    m_speakerCorrection.Prepare(sr);
     m_lfeCutoffApplied = 0.0f;  // forces a coefficient design on the first block
     m_mcHpOut.resize(maxFrames);
     m_mcBedSum.resize(maxFrames);
@@ -2037,7 +1909,6 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             m_sClarityGain[i] = lift * m_clarityEnv * m_clarityEnv;
         }
     }
-    UpdateSpeakerLifts();
     // Rear lead: every object but the surrounds leaves through here, held
     // back by the chosen time. The delay lines run at zero delay too, so that
     // a change of the setting finds them full.
@@ -2061,7 +1932,7 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         for (uint32_t i = 0; i < frames; ++i) buf[i] += low[i];
     };
     for (uint32_t i = 0; i < frames; ++i) m_sScratch[i] = C[i] * kCenterSend * monitor.centre;
-    ApplyCentreLift(m_sScratch.data(), frames);
+    m_speakerCorrection.Process(CH_C, m_sScratch.data(), frames);
     ApplyClarity(2, m_sScratch.data(), frames);
     submitLate(SpatialObjectWriter::OBJ_VOCAL, m_sScratch.data());
 
@@ -2086,8 +1957,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         for (auto& f : m_frontHp[0]) f.Process(m_sResidualL.data(), m_sResidualL.data(), frames);
         for (auto& f : m_frontHp[1]) f.Process(m_sResidualR.data(), m_sResidualR.data(), frames);
     }
-    ApplyFrontLift(0, m_sResidualL.data(), frames);
-    ApplyFrontLift(1, m_sResidualR.data(), frames);
+    m_speakerCorrection.Process(CH_FL, m_sResidualL.data(), frames);
+    m_speakerCorrection.Process(CH_FR, m_sResidualR.data(), frames);
     ApplyClarity(0, m_sResidualL.data(), frames);
     ApplyClarity(1, m_sResidualR.data(), frames);
     if (monitor.front == 0.0f) {
@@ -2609,13 +2480,12 @@ void MagicSpatialVst::ProcessMultichannelBed(float** inputs, float** outputs,
         }
     }
 
-    // The front and centre corrections belong to the speakers, not to the
-    // upmix: a source's own front three channels take them too.
+    // A speaker correction belongs to the speakers, not to the upmix: a
+    // source's own front three channels take it too.
     InitSpatialDsp();
-    UpdateSpeakerLifts();
-    ApplyFrontLift(0, outputs[CH_FL], frames);
-    ApplyFrontLift(1, outputs[CH_FR], frames);
-    ApplyCentreLift(outputs[CH_C], frames);
+    m_speakerCorrection.Process(CH_FL, outputs[CH_FL], frames);
+    m_speakerCorrection.Process(CH_FR, outputs[CH_FR], frames);
+    m_speakerCorrection.Process(CH_C, outputs[CH_C], frames);
 
     for (int ch = channelCount; ch < kAtmosChannelCount; ++ch) {
         std::memset(outputs[ch], 0, bytes);

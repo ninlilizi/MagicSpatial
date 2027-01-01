@@ -56,40 +56,6 @@ BiquadCoeffs DesignBandpass(float centreHz, float q, float sampleRate) {
     return c;
 }
 
-BiquadCoeffs DesignPeaking(float centreHz, float q, float gainDb, float sampleRate) {
-    const float A = std::pow(10.0f, gainDb / 40.0f);
-    const float w0 = 2.0f * static_cast<float>(M_PI) * centreHz / sampleRate;
-    const float alpha = std::sin(w0) / (2.0f * q);
-
-    const float a0 = 1.0f + alpha / A;
-
-    BiquadCoeffs c;
-    c.b0 = (1.0f + alpha * A) / a0;
-    c.b1 = (-2.0f * std::cos(w0)) / a0;
-    c.b2 = (1.0f - alpha * A) / a0;
-    c.a1 = c.b1;
-    c.a2 = (1.0f - alpha / A) / a0;
-    return c;
-}
-
-BiquadCoeffs DesignHighShelf(float cornerHz, float gainDb, float sampleRate) {
-    const float A = std::pow(10.0f, gainDb / 40.0f);
-    const float w0 = 2.0f * static_cast<float>(M_PI) * cornerHz / sampleRate;
-    const float cosw0 = std::cos(w0);
-    // Shelf slope of 1: the steepest that neither overshoots nor dips.
-    const float root = 2.0f * std::sqrt(A) * std::sin(w0) / 2.0f * std::sqrt(2.0f);
-
-    const float a0 = (A + 1.0f) - (A - 1.0f) * cosw0 + root;
-
-    BiquadCoeffs c;
-    c.b0 = A * ((A + 1.0f) + (A - 1.0f) * cosw0 + root) / a0;
-    c.b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cosw0) / a0;
-    c.b2 = A * ((A + 1.0f) + (A - 1.0f) * cosw0 - root) / a0;
-    c.a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cosw0) / a0;
-    c.a2 = ((A + 1.0f) - (A - 1.0f) * cosw0 - root) / a0;
-    return c;
-}
-
 void ProcessBiquad(const BiquadCoeffs& c, BiquadState& s,
                    const float* input, float* output, uint32_t count) {
     // Direct Form II Transposed
