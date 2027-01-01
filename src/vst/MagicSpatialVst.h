@@ -501,8 +501,9 @@ private:
     //
     // It has no highpass of its own. Each copy joins its object after the
     // bass redirect is taken and before that object's wash corner, so the
-    // corner alone sets the feed's bottom (120 Hz on the surrounds, 100 Hz on
-    // the heights) at full strength, and none of the copies reach the sub.
+    // corner alone sets the feed's bottom (kWashCutHz on the surrounds,
+    // kHeightCutHz on the heights) at full strength, and none of the copies
+    // reach the sub.
     // A highpass here stacked on the corner used to shave 1-3 dB off the
     // 120-180 Hz region, the very part of the range that keeps the satellites
     // from sounding bright, and the sub was receiving six coherent copies of
@@ -563,12 +564,24 @@ private:
     // low-mid envelopment feed joins each object after this sum is taken, so
     // its copies of the mid, whose bass the sub already carries, stay out.
     //
-    // The heights have their own corner. The up-firing pair reaches 100 Hz
-    // where the satellites stop at 120, so the height objects hand over at
-    // kHeightCutHz and their redirect is lowpassed there, separately, so each
-    // frequency is still reproduced exactly once.
-    static constexpr float kWashCutHz   = 120.0f;   // sides and backs
-    static constexpr float kHeightCutHz = 100.0f;   // top objects
+    // The heights have their own corner. The up-firing pair reaches lower
+    // than the satellites, so the height objects hand over at kHeightCutHz
+    // and their redirect is lowpassed there, separately, so each frequency is
+    // still reproduced exactly once.
+    //
+    // Both corners sit well above where the drivers give out (120 Hz for the
+    // satellites, 100 Hz for the up-firing pair) and were once set right at
+    // those limits. A crossover is a slope, not a wall: a speaker crossed at
+    // its limit is still asked for the half octave below it at a good part of
+    // full level, which is where it distorts. They are also the corners the
+    // reference rig's receiver is set to, and in Receiver mode that matters:
+    // the body feed's single highpass stage only completes the receiver's own
+    // into one LR4 when the two sit at the same frequency. With the plugin at
+    // 120 Hz under a receiver at 160, a centred bass tone summed over every
+    // feed stood about 1 dB further under plain stereo from 50 to 80 Hz and
+    // about 1 dB further over it at 140 Hz than it does with the two matched.
+    static constexpr float kWashCutHz   = 160.0f;   // sides and backs
+    static constexpr float kHeightCutHz = 120.0f;   // top objects
     BiquadFilter m_washHp[8][2];          // [object][stage]; objects 4-7 at kHeightCutHz
     BiquadFilter m_washLp[2];             // on the summed surround redirect
     BiquadFilter m_washLpHeight[2];       // on the summed height redirect

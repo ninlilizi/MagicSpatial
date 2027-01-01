@@ -1269,10 +1269,10 @@ void MagicSpatialVst::InitSpatialDsp() {
     //
     // The sides and backs share one design and one delay, since on a 5.1
     // layout both land on the same rear speakers, and identical chains let
-    // the two blends simply sum there rather than comb. The surround set is
-    // designed for the 120 Hz corner; the height set holds from 150 Hz up
-    // against its 100 Hz corner, which was the design accepted for the
-    // top-front pair.
+    // the two blends simply sum there rather than comb. The surround set
+    // holds from 120 Hz up, below its 160 Hz corner; the height set holds
+    // from 150 Hz up against its 120 Hz corner, which was the design accepted
+    // for the top-front pair.
     {
         static constexpr float kSurroundBreaksL[6] = {55.0f, 55.0f, 340.0f, 990.0f, 4110.0f, 9340.0f};
         static constexpr float kSurroundBreaksR[5] = {185.0f, 215.0f, 1150.0f, 3750.0f, 9805.0f};

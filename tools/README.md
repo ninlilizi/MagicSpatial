@@ -44,8 +44,8 @@ Stereo path, defaults (5.1.2, Heights +6 dB, Rears 0 dB, Clarity Low, BassMgmt R
 
 | Scene figure | Value |
 |---|---|
-| Centred voice: centre / rear L / rear R | -11.8 / -15.7 / -14.3 dB |
-| Lead panned left: rear L / rear R | -7.0 / -13.9 dB |
+| Centred voice: centre / rear L / rear R | -11.8 / -16.4 / -15.1 dB |
+| Lead panned left: rear L / rear R | -7.0 / -14.3 dB |
 | Lead panned left: height L / height R | -11.3 / -18.2 dB |
 | Lead attack in the heights (sustain) | -14.9 dB (-8.4 dB) |
 
