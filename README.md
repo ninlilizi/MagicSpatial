@@ -66,7 +66,7 @@ Open MagicSpatial.sln, select Release | x64, Build. Output: build\Release\MagicS
 
 ## Speaker correction
 
-The plugin applies no equalisation for particular speakers. If yours need some on the fronts or the centre alone, it can be supplied as a separate module that the plugin loads from its own folder; see "Speaker correction module" in [DESIGN.md](DESIGN.md).
+The plugin applies no equalisation for particular speakers. If yours need some, speaker by speaker, it can be supplied as a separate module that the plugin loads from its own folder; see "Speaker correction module" in [DESIGN.md](DESIGN.md).
 
 `personal/` is not part of the plugin. It holds the author's corrections for the author's own room and is of no use elsewhere.
 

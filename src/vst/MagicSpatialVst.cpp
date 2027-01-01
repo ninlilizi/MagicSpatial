@@ -2070,7 +2070,12 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         const float outGain = washGain * ((idx >= 4) ? heightLevel * monitor.height
                                                      : rearLevel * monitor.rear);
         for (uint32_t i = 0; i < frames; ++i) buf[i] *= outGain;
-        if (submit) m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
+        if (submit) {
+            // The surround objects leave here; the height pairs go on through
+            // their peak guard and take their correction after it.
+            m_speakerCorrection.Process(CH_SL + idx, buf, frames);
+            m_spatialWriter.SubmitObjectAudio(slot, buf, frames);
+        }
     };
 
     // ================================================================
@@ -2305,6 +2310,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
         submitWash(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data(), 5,
                    kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
         GuardHeightPair(0, m_sHeightL.data(), m_sHeightR.data(), frames);
+        m_speakerCorrection.Process(CH_TFL, m_sHeightL.data(), frames);
+        m_speakerCorrection.Process(CH_TFR, m_sHeightR.data(), frames);
         submitLate(SpatialObjectWriter::OBJ_TOP_FRONT_L, m_sHeightL.data());
         submitLate(SpatialObjectWriter::OBJ_TOP_FRONT_R, m_sHeightR.data());
 
@@ -2335,6 +2342,8 @@ void MagicSpatialVst::ProcessSpatialObjects(float** inputs, float** outputs, Vst
             submitWash(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data(), 7,
                        kLowMidEnvGain * kLowMidEnvHeightGain, kSnapGain * kLowMidEnvHeightGain, false);
             GuardHeightPair(1, m_sHeightL.data(), m_sHeightR.data(), frames);
+            m_speakerCorrection.Process(CH_TBL, m_sHeightL.data(), frames);
+            m_speakerCorrection.Process(CH_TBR, m_sHeightR.data(), frames);
             submitLate(SpatialObjectWriter::OBJ_TOP_BACK_L, m_sHeightL.data());
             submitLate(SpatialObjectWriter::OBJ_TOP_BACK_R, m_sHeightR.data());
         } else {
@@ -2503,11 +2512,11 @@ void MagicSpatialVst::ProcessMultichannelBed(float** inputs, float** outputs,
     }
 
     // A speaker correction belongs to the speakers, not to the upmix: a
-    // source's own front three channels take it too.
+    // source's own channels take it too, all but the LFE.
     InitSpatialDsp();
-    m_speakerCorrection.Process(CH_FL, outputs[CH_FL], frames);
-    m_speakerCorrection.Process(CH_FR, outputs[CH_FR], frames);
-    m_speakerCorrection.Process(CH_C, outputs[CH_C], frames);
+    for (int ch = 0; ch < channelCount; ++ch) {
+        if (ch != CH_LFE) m_speakerCorrection.Process(ch, outputs[ch], frames);
+    }
 
     for (int ch = channelCount; ch < kAtmosChannelCount; ++ch) {
         std::memset(outputs[ch], 0, bytes);

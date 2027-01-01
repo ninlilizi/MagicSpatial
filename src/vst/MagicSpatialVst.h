@@ -263,12 +263,13 @@ private:
     BiquadFilter m_leadLp[4][2], m_leadHp[4][2];             // the split, per surround object
     std::vector<float> m_sLead, m_sLeadLow;
 
-    // Correction for the listener's own front and centre speakers, if a
-    // module for it is installed beside the plugin; otherwise nothing. See
+    // Correction for the listener's own speakers, if a module for it is
+    // installed beside the plugin; otherwise nothing. See
     // core/SpeakerCorrectionApi.h. It belongs to the speakers, not to the
-    // upmix, so a multichannel source's own front three channels pass through
-    // it as well as the stereo upmix's, and in the upmix it comes before
-    // Clarity.
+    // upmix, so a multichannel source's own channels pass through it as well
+    // as the stereo upmix's feeds. In the upmix it comes before Clarity on
+    // the fronts and centre, and last of all on the surrounds and heights.
+    // The subwoofer's feed is never offered.
     SpeakerCorrection m_speakerCorrection;
 
     // A listening aid, not a voicing: plays the stereo upmix with one group
