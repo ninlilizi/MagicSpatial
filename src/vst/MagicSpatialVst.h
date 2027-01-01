@@ -16,6 +16,7 @@
 #include "processing/FeedbackDiffuser.h"
 #include "processing/Biquad.h"
 #include "audio/SpatialObjectWriter.h"
+#include "core/SpeakerCorrection.h"
 #include "core/Types.h"
 
 namespace MagicSpatial {
@@ -45,13 +46,14 @@ enum class SpeakerLayout {
 //   6 - BassMgmt: Plugin / Receiver - who owns the speaker crossovers
 //   7 - Heights:  0..+12 dB on the height speakers of the stereo upmix
 //   8 - Rears:    0..+6 dB on the surround speakers of the stereo upmix
-//   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone
+//   9 - Monitor:  All, or one speaker group of the stereo upmix muted or alone, or a measuring signal
 //  10 - Clarity:  Off / Low / Medium / High presence lift on the attacks of the fronts and centre
+//  11 - RearLead: Off / 1 / 2 / 3 ms by which the surrounds' ambience sounds ahead of everything else
 class MagicSpatialVst {
 public:
     static constexpr int kNumInputs  = 12;
     static constexpr int kNumOutputs = 12;
-    static constexpr int kNumParams  = 11;
+    static constexpr int kNumParams  = 12;
 
     static constexpr VstInt32 kUniqueID = 'MgSp';
 
@@ -89,8 +91,8 @@ private:
 
     // Editor
     // top, left, bottom, right: 370 wide, and tall enough for every row down
-    // to the volume slider (eleven 30-pixel rows from y = 10, then label and slider).
-    ERect m_editorRect{0, 0, 400, 370};
+    // to the volume slider (twelve 30-pixel rows from y = 10, then label and slider).
+    ERect m_editorRect{0, 0, 430, 370};
     void* m_editorHwnd = nullptr;  // HWND of our child window
 
     // Parameters
@@ -205,16 +207,82 @@ private:
     float m_clarityGuard[3] = {1.0f, 1.0f, 1.0f};
     void ApplyClarity(int which, float* buf, uint32_t frames);
 
+    // Rear lead: when two speakers play related sound a few milliseconds
+    // apart, the ear places the whole of it at the one that sounds first and
+    // hears the other only as added level (the precedence effect). The
+    // surrounds' ambience is always part of what the fronts play, sits some
+    // 5 dB under them, and leaves the plugin after them: its phase chains
+    // hold it back about 2.3 ms at 180 Hz, 1.3 ms at 350 Hz, 0.7 ms at 700 Hz
+    // and 0.45 ms at 1.4 kHz, on top of a fixed 0.15 to 0.23 ms. Later,
+    // quieter and the same sound, it has every reason to be placed at the
+    // fronts. Listening has not confirmed that reversing the order moves it:
+    // on the reference rig 2 ms was preferred for a slight chorus quality
+    // with no echo, and the surrounds were still not heard as behind.
+    //
+    // This holds everything else back instead, so that the surrounds'
+    // ambience is the first to sound: the fronts, centre, sub and heights
+    // are delayed by the chosen time, and so are the body and snap feeds
+    // inside the surround objects, which are copies of the mid and must stay
+    // in step with the fronts or the drums would be drawn backwards with the
+    // ambience. The heights move with the fronts so that their own timing
+    // against the fronts, which the height attack duck is built around, is
+    // unchanged. The plugin's latency grows by the chosen time.
+    //
+    // Only the ambience above kRearLeadSplitHz runs ahead. Below it the
+    // surrounds and the fronts add as waves, in the room and, with the
+    // receiver managing the bass, electrically in the sub, and a shift of
+    // 2 ms turns that sum around: with the whole band leading, the sum of
+    // all feeds lost 2 to 5 dB from 125 to 200 Hz and gained 4 to 6 dB at
+    // 250 Hz on two rock mixes. So the surrounds' blend is split there
+    // (LR4) and its lower part is held back with everything else. At the
+    // 2 ms setting the surrounds were in any case only ahead of the fronts
+    // from about 500 Hz up, their chains holding the low mids back by more.
+    // Combo encoding is sel / 3.
+    static constexpr float kRearLeadSplitHz = 450.0f;
+    static constexpr int   kRearLeadCount = 4;
+    static constexpr float kRearLeadMs[kRearLeadCount] = {0.0f, 1.0f, 2.0f, 3.0f};
+    float m_paramRearLead = 0.0f;  // Off
+    int   RearLeadIndex() const;
+    struct LeadDelay {
+        std::vector<float> ring;
+        size_t pos = 0;
+        void Resize(size_t n) { ring.assign(n, 0.0f); pos = 0; }
+        // out may be the same buffer as in. delay must be under ring.size().
+        void Process(const float* in, float* out, uint32_t frames, size_t delay) {
+            const size_t n = ring.size();
+            for (uint32_t i = 0; i < frames; ++i) {
+                ring[pos] = in[i];
+                out[i] = ring[(pos + n - delay) % n];
+                pos = (pos + 1) % n;
+            }
+        }
+    };
+    LeadDelay m_leadObject[SpatialObjectWriter::OBJ_COUNT];  // every object but the surrounds
+    LeadDelay m_leadBody[4], m_leadSnap[4];                  // the surrounds' body and snap feeds
+    LeadDelay m_leadLow[4];                                  // the surrounds' ambience below the split
+    BiquadFilter m_leadLp[4][2], m_leadHp[4][2];             // the split, per surround object
+    std::vector<float> m_sLead, m_sLeadLow;
+
+    // Correction for the listener's own speakers, if a module for it is
+    // installed beside the plugin; otherwise nothing. See
+    // core/SpeakerCorrectionApi.h. It belongs to the speakers, not to the
+    // upmix, so a multichannel source's own channels pass through it as well
+    // as the stereo upmix's feeds. In the upmix it comes before Clarity on
+    // the fronts and centre, and last of all on the surrounds and heights.
+    // The subwoofer's feed is never offered.
+    SpeakerCorrection m_speakerCorrection;
+
     // A listening aid, not a voicing: plays the stereo upmix with one group
     // of speakers silenced, or with one group alone, so a fault heard in the
     // room can be traced to the speakers that make it. The four groups are
     // the fronts (with the sub), the centre, the rears (side and back
     // objects) and the heights. Nothing upstream changes, so each group
-    // plays exactly what it plays under All. The last choice is a
-    // measurement, not a listening aid: see EmitTimingTest. Combo encoding
-    // is sel / 8.
-    static constexpr int kMonitorCount = 9;
+    // plays exactly what it plays under All. The last two choices are
+    // measurements, not listening aids: see EmitTimingTest and
+    // EmitHeightTest. Combo encoding is sel / (kMonitorCount - 1).
+    static constexpr int kMonitorCount = 10;
     static constexpr int kMonitorTimingTest = 8;
+    static constexpr int kMonitorHeightTest = 9;
 
     // Timing test. The upmix is replaced by a short sweep sent to one speaker
     // at a time: front left, front right, centre, surround left, surround
@@ -233,6 +301,15 @@ private:
     std::vector<float> m_testSweep;
     uint64_t m_testPos = 0;
     void EmitTimingTest(float** outputs, uint32_t frames);
+
+    // Height test. The upmix is replaced by the stereo source itself, its
+    // left channel sent to the top-front left speaker and its right to the
+    // top-front right, with every other speaker silent and nothing done to
+    // the signal but the speaker correction, if a module for it is installed. An endpoint
+    // with eight channels has no height channels for a test signal to be
+    // played on, so this is the one way to play a sweep through a single
+    // height speaker and record its response.
+    void EmitHeightTest(float** inputs, float** outputs, uint32_t frames);
     float m_paramMonitor = 0.0f;  // All
     int   MonitorIndex() const;
 
@@ -435,8 +512,9 @@ private:
     //
     // It has no highpass of its own. Each copy joins its object after the
     // bass redirect is taken and before that object's wash corner, so the
-    // corner alone sets the feed's bottom (120 Hz on the surrounds, 100 Hz on
-    // the heights) at full strength, and none of the copies reach the sub.
+    // corner alone sets the feed's bottom (kWashCutHz on the surrounds,
+    // kHeightCutHz on the heights) at full strength, and none of the copies
+    // reach the sub.
     // A highpass here stacked on the corner used to shave 1-3 dB off the
     // 120-180 Hz region, the very part of the range that keeps the satellites
     // from sounding bright, and the sub was receiving six coherent copies of
@@ -497,12 +575,24 @@ private:
     // low-mid envelopment feed joins each object after this sum is taken, so
     // its copies of the mid, whose bass the sub already carries, stay out.
     //
-    // The heights have their own corner. The up-firing pair reaches 100 Hz
-    // where the satellites stop at 120, so the height objects hand over at
-    // kHeightCutHz and their redirect is lowpassed there, separately, so each
-    // frequency is still reproduced exactly once.
-    static constexpr float kWashCutHz   = 120.0f;   // sides and backs
-    static constexpr float kHeightCutHz = 100.0f;   // top objects
+    // The heights have their own corner. The up-firing pair reaches lower
+    // than the satellites, so the height objects hand over at kHeightCutHz
+    // and their redirect is lowpassed there, separately, so each frequency is
+    // still reproduced exactly once.
+    //
+    // Both corners sit well above where the drivers give out (120 Hz for the
+    // satellites, 100 Hz for the up-firing pair) and were once set right at
+    // those limits. A crossover is a slope, not a wall: a speaker crossed at
+    // its limit is still asked for the half octave below it at a good part of
+    // full level, which is where it distorts. They are also the corners the
+    // reference rig's receiver is set to, and in Receiver mode that matters:
+    // the body feed's single highpass stage only completes the receiver's own
+    // into one LR4 when the two sit at the same frequency. With the plugin at
+    // 120 Hz under a receiver at 160, a centred bass tone summed over every
+    // feed stood about 1 dB further under plain stereo from 50 to 80 Hz and
+    // about 1 dB further over it at 140 Hz than it does with the two matched.
+    static constexpr float kWashCutHz   = 160.0f;   // sides and backs
+    static constexpr float kHeightCutHz = 120.0f;   // top objects
     BiquadFilter m_washHp[8][2];          // [object][stage]; objects 4-7 at kHeightCutHz
     BiquadFilter m_washLp[2];             // on the summed surround redirect
     BiquadFilter m_washLpHeight[2];       // on the summed height redirect

@@ -6,6 +6,9 @@
 //   tone  6 s of quiet, then 20 s each of centred, wide and mixed pink noise; the same noise every run. Record 71 s.
 //   sweep 3 s of quiet, a marker chirp, then a 24 s sweep from 12 to 700 Hz, centred, for bassresp.exe. Record 31 s.
 //         sweepl and sweepr play it on the left or the right channel alone.
+//   wideN 3 s of quiet, a marker chirp, then a 20 s sweep from 20 Hz to 20 kHz on output channel N alone (0 front
+//         left, 1 front right, 2 centre, 4 surround left, 5 surround right), for wideresp.exe. Record 27 s.
+//         wide0s and wide1s play it as a stereo source, so it goes through the upmix.
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -20,7 +23,7 @@
 static const GUID kFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 int main(int argc, char **argv) {
     if (argc < 3) {
-        printf("usage: record <seconds> <out.wav> [play|bass|tone|sweep|sweepl|sweepr]\n");
+        printf("usage: record <seconds> <out.wav> [play|bass|tone|sweep|sweepl|sweepr|wideN]\n");
         return 2;
     }
     const bool play = argc > 3;
@@ -30,6 +33,9 @@ int main(int argc, char **argv) {
                     0; // steady centred tones at 30, 40, 50, 80 and 160 Hz, 4 s each, after 3 s of quiet. Record 25 s.
     const bool sweep = play && strncmp(argv[3], "sweep", 5) == 0;
     const char sweepSide = sweep ? argv[3][5] : 0; // 0 both, 'l' or 'r'
+    const bool wide = play && strncmp(argv[3], "wide", 4) == 0;
+    const int wideCh = wide ? atoi(argv[3] + 4) : -1;
+    const bool wideUpmix = wide && argv[3][strlen(argv[3]) - 1] == 's'; // "wide0s": no hold, through the upmix
     const double seconds = atof(argv[1]);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IMMDeviceEnumerator *en = nullptr;
@@ -166,9 +172,13 @@ int main(int argc, char **argv) {
         const long long R = rf->nSamplesPerSec, slotLen = (long long)(0.4 * R), L = (long long)(0.020 * R);
         const double k = 7500.0 / 0.020;
         for (UINT32 i = 0; i < n; ++i, ++rpos) {
-            double l = 0, r = 0;
+            double l = 0, r = 0, one = 0, hold = 0;
             long long pos = rpos - R; // one second of lead-in
-            if (sweep) {
+            if (wide) {
+                const double t = (double)rpos / R - basssweep::kQuiet;
+                one = basssweep::marker(t) + basssweep::kWideLevel * basssweep::wideSweep(t - basssweep::kSweepAt);
+                hold = wideUpmix ? 0.0 : basssweep::bedHold(t);
+            } else if (sweep) {
                 const double t = (double)rpos / R - basssweep::kQuiet;
                 const double v = basssweep::marker(t) + basssweep::kLevel * basssweep::sweep(t - basssweep::kSweepAt);
                 l = sweepSide == 'r' ? 0 : v;
@@ -219,6 +229,8 @@ int main(int argc, char **argv) {
             }
             for (int c = 0; c < rf->nChannels; ++c) {
                 double v = c == 0 ? l : c == 1 ? r : 0.0;
+                if (c == wideCh) v += one;
+                if (c == 4 || c == 5) v += hold;
                 BYTE *p = d + (size_t)i * rf->nBlockAlign + (size_t)c * (rf->wBitsPerSample / 8);
                 if (rFloat) {
                     float fv = (float)v;

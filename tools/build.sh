@@ -15,7 +15,7 @@ FLAGS="-nologo -std:c++17 -O2 -EHsc -DNOMINMAX -DUNICODE -D_UNICODE"
 quiet() { "$@" 2>&1 | grep -iE " error |fatal|unresolved" || true; }
 
 if [ -z "$SUFFIX" ]; then
-    for t in compare analyse basscmp bassresp; do
+    for t in compare analyse basscmp bassresp wideresp; do
         quiet cl $FLAGS "$ROOT/tools/mic/$t.cpp" -Fe:"$t.exe"
     done
     quiet cl $FLAGS "$ROOT/tools/mic/record.cpp" -Fe:"record.exe" ole32.lib
